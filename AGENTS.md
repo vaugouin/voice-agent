@@ -106,6 +106,23 @@ Pipeline stages:
 
 See README § Docker Build and Run and the `Dockerfile`. Pass secrets at runtime (env vars or an env file); never bake them into the image. The `Dockerfile` must keep copying `VERSION`, `SOUL.md` and `souls/` (missing soul files fail silently: the agent runs persona-less).
 
+### Deploying to the VPS: the agent does it itself, through the gate (since 2026-11-28)
+
+Two instances share the clone `~/docker/voice-agent` and the image `voice-agent:latest`: the owner app (`/voice-agent/`, container `voice-agent`, behind basic auth, `.env`) and the bring-your-own-key demo (`/voice-demo/`, container `voice-agent-demo`, `.env.demo`). After a push, deploy both, in this order, without handing Philippe the commands:
+
+```bash
+ssh vps-agent pull voice-agent
+ssh vps-agent voice-restart owner     # runs restart.sh
+ssh vps-agent voice-restart demo      # runs restart-demo.sh
+```
+
+- No visitor is cut off. Both scripts source `swap-container.sh`: the image is built while the current container serves, the new one starts as `<name>-next`, takes the name once it answers `GET /`, and the old one drains 35 s (past NGINX's 30 s `resolver` cache) before a graceful stop (120 s grace). If the new container does not answer within 90 s, the old one keeps serving and the script fails. A voice conversation in progress survives: the audio runs browser to OpenAI over WebRTC, and the server keeps no per-conversation state. Measured 2026-11-28 (1.18.5, 1.18.6): proxy traffic reached the renamed container, no 502.
+- Check the output: `[swap] <name>-next answers, version <x.y.z>` must show the version just pushed, and `[swap] <name>-old stopped and removed` must close the swap.
+- **The gate runs a script only if its sha256 is pinned** in `tools/agent-pinned-scripts.sha256` (labels `voice-agent/restart.sh`, `voice-agent/restart-demo.sh`, `voice-agent/swap-container.sh`). After any change to one of these three files, the gate refuses `voice-restart` until Philippe has read the script and pinned its new hash: say so in the report, give him the hash (`git show HEAD:<file> | sha256sum`), and do not try another way in.
+- `.env` and `.env.demo` are not in git and the agent cannot edit them; a change there needs Philippe, then a `voice-restart`.
+- Switching the text2sql API instance does not need a restart at all: `runtime/text2sql-url` and `runtime/text2sql-url-demo` are re-read on every call (README, VOICE-AGENT-280).
+- Docs-only commits (this file, README, UI.md) still bump `VERSION`, but need no deploy.
+
 ## Cinema mode: scripted two-voice episodes (VOICE-AGENT-235, APP-IDEAS-010)
 
 Contract and build: `cinema/README.md`; player behavior: `UI.md`. Rules:
