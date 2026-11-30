@@ -439,66 +439,108 @@ function appUrl(path) {
 }
 
 // --- Bring your own OpenAI key (VOICE-AGENT-277) ---------------------------------------------
-// The public demo (/voice-demo/, server flag BYOK_REQUIRED=1, injected in the page's meta tag)
-// pays OpenAI with the visitor's key. The showcase is free (cached answers); every action that
-// calls a model (Talk, a typed or showcase question, Look, dictation) asks for the key first.
-// The key is kept in sessionStorage (gone with the tab) unless the visitor ticks "Remember on
-// this device" (localStorage). It is sent in the X-OpenAI-Key header to THIS app's server only:
-// the fetch wrapper below adds it to same-origin requests under the app's own path, never to any
-// other host. The owner instance (BYOK off) never shows any of this.
+// The public demo (server flag BYOK_REQUIRED=1, injected in the page's meta tag) pays OpenAI
+// with the visitor's key. The showcase is free (cached answers); every action that calls a model
+// (Talk, a typed or showcase question, Look, dictation) asks for the key first.
+// Since 1.19.0 this script never holds the key. POST openai-key sends it once to THIS app's
+// server, which checks it with OpenAI and keeps it in an HttpOnly cookie: the browser then adds
+// it to every request to the app, and no script, this one or an injected one, can read it back.
+// The cookie lasts the browser session, or 30 days with "Remember on this device". The page only
+// knows whether a key is there (meta tag openai-key-present, then the answers of the server).
+// Until 1.18.x the key sat in sessionStorage or localStorage, readable by every script of the
+// host: migrateStoredOpenAIKey() hands such a key to the server once and erases it.
+// The owner instance (BYOK off) never shows any of this.
 const BYOK_REQUIRED = document.querySelector('meta[name="byok-required"]')?.content === "1";
-const OPENAI_KEY_HEADER = "X-OpenAI-Key";
-const OPENAI_KEY_STORAGE = "voiceAgent.openaiKey";
+const OPENAI_KEY_LEGACY_STORAGE = "voiceAgent.openaiKey";
+// Not the key: only whether the visitor ticked "Remember", to show the box ticked next time.
+const OPENAI_KEY_REMEMBERED_FLAG = "voiceAgent.openaiKeyRemembered";
 const OPENAI_KEY_PAID_PATHS = new Set([
   "session", "text-chat", "transcribe", "brief", "deep-answer", "tool/text2sql", "tool/vision-upload",
 ]);
 let openAIKeyPendingAction = null;
-let openAIKeyMemory = "";
+let openAIKeyPresent = document.querySelector('meta[name="openai-key-present"]')?.content === "1";
 
-function readStoredOpenAIKey() {
-  for (const storage of [() => window.sessionStorage, () => window.localStorage]) {
-    try {
-      const value = storage().getItem(OPENAI_KEY_STORAGE);
-      if (value) {
-        return value;
-      }
-    } catch (_error) {
-      // Storage blocked (private mode, site data off): the key lives for this page only.
-    }
-  }
-  return openAIKeyMemory;
-}
-
-function storeOpenAIKey(key, remember) {
-  forgetOpenAIKey();
-  openAIKeyMemory = key;
-  try {
-    (remember ? window.localStorage : window.sessionStorage).setItem(OPENAI_KEY_STORAGE, key);
-  } catch (_error) {
-    // Kept in memory only (openAIKeyMemory).
-  }
-}
-
-function forgetOpenAIKey() {
-  openAIKeyMemory = "";
-  for (const storage of [() => window.sessionStorage, () => window.localStorage]) {
-    try {
-      storage().removeItem(OPENAI_KEY_STORAGE);
-    } catch (_error) {
-      // Nothing to remove.
-    }
-  }
+function hasOpenAIKey() {
+  return openAIKeyPresent;
 }
 
 function openAIKeyRemembered() {
   try {
-    return Boolean(window.localStorage.getItem(OPENAI_KEY_STORAGE));
+    return window.localStorage.getItem(OPENAI_KEY_REMEMBERED_FLAG) === "1";
   } catch (_error) {
     return false;
   }
 }
 
-// The app's own path ("/voice-demo/"): only requests below it, on this origin, carry the key.
+function setOpenAIKeyRememberedFlag(remember) {
+  try {
+    if (remember) {
+      window.localStorage.setItem(OPENAI_KEY_REMEMBERED_FLAG, "1");
+    } else {
+      window.localStorage.removeItem(OPENAI_KEY_REMEMBERED_FLAG);
+    }
+  } catch (_error) {
+    // Storage blocked: the box is simply shown unticked next time.
+  }
+}
+
+// Sends the candidate key to the server, which checks it with OpenAI and sets the cookie.
+// Returns the fetch Response (JSON body: {ok, missing_models} or {detail: {error_code, error}}).
+async function saveOpenAIKey(key, remember) {
+  const response = await window.fetch(appUrl("openai-key"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, remember: Boolean(remember) }),
+  });
+  if (response.ok) {
+    openAIKeyPresent = true;
+    setOpenAIKeyRememberedFlag(remember);
+  }
+  return response;
+}
+
+function forgetOpenAIKey() {
+  openAIKeyPresent = false;
+  setOpenAIKeyRememberedFlag(false);
+  window.fetch(appUrl("openai-key/forget"), { method: "POST" }).catch(() => {
+    // Offline: the cookie stays until it expires or the next forget.
+  });
+}
+
+// A key left in browser storage by 1.18.x and earlier: moved into the cookie, then erased, so it
+// no longer sits where any script of the host can read it. Erased even when the server refuses
+// it (revoked key, OpenAI unreachable): the visitor types it again, in the new way.
+async function migrateStoredOpenAIKey() {
+  if (!BYOK_REQUIRED) {
+    return;
+  }
+  let legacyKey = "";
+  let remember = false;
+  for (const [storage, persistent] of [[() => window.sessionStorage, false], [() => window.localStorage, true]]) {
+    try {
+      const value = storage().getItem(OPENAI_KEY_LEGACY_STORAGE);
+      if (value) {
+        legacyKey = legacyKey || value;
+        remember = remember || persistent;
+        storage().removeItem(OPENAI_KEY_LEGACY_STORAGE);
+      }
+    } catch (_error) {
+      // Storage blocked: nothing was stored there either.
+    }
+  }
+  if (!legacyKey || openAIKeyPresent) {
+    return;
+  }
+  try {
+    const response = await saveOpenAIKey(legacyKey, remember);
+    clientLog("openai_key_migrated", { ok: response.ok });
+  } catch (_error) {
+    clientLog("openai_key_migrated", { ok: false });
+  }
+}
+
+// The app's own path ("/voice-demo/", or "/" on a host of its own): requests below it, on this
+// origin, are the ones the cookie goes with.
 function appRelativePath(url) {
   const base = new URL(".", window.location.href);
   if (url.origin !== base.origin || !url.pathname.startsWith(base.pathname)) {
@@ -520,23 +562,16 @@ if (BYOK_REQUIRED && typeof window.fetch === "function") {
     if (path === null) {
       return nativeFetch(input, init);
     }
-    const key = readStoredOpenAIKey();
-    if (!key && OPENAI_KEY_PAID_PATHS.has(path)) {
+    if (!openAIKeyPresent && OPENAI_KEY_PAID_PATHS.has(path)) {
       openOpenAIKeyDialog();
       throw new Error("An OpenAI API key is needed for this demo");
     }
-    let nextInit = init;
-    if (key && !(init.headers && new Headers(init.headers).has(OPENAI_KEY_HEADER))) {
-      const headers = new Headers(init.headers || (input instanceof Request ? input.headers : undefined));
-      headers.set(OPENAI_KEY_HEADER, key);
-      nextInit = { ...init, headers };
-    }
-    const response = await nativeFetch(input, nextInit);
+    const response = await nativeFetch(input, init);
     if (response.status === 401) {
       try {
         const body = await response.clone().json();
         const code = body?.detail?.error_code || "";
-        if (code === "openai_key_required" || code === "openai_key_refused") {
+        if ((code === "openai_key_required" || code === "openai_key_refused") && path !== "openai-key") {
           openOpenAIKeyDialog({ reason: code });
         }
       } catch (_error) {
@@ -708,7 +743,7 @@ function setupTaskModelSettings() {
 }
 
 function requireOpenAIKey(retry) {
-  if (!BYOK_REQUIRED || readStoredOpenAIKey()) {
+  if (!BYOK_REQUIRED || hasOpenAIKey()) {
     return true;
   }
   openOpenAIKeyDialog({ retry });
@@ -720,7 +755,7 @@ function openAIKeyTexts() {
   return fr ? {
     title: "Votre clé API OpenAI",
     intro: "Cette démo fonctionne avec votre propre compte OpenAI : chaque question est facturée sur votre clé (voix, recherche, images). Les exemples affichés à l'accueil sont gratuits.",
-    privacy: "La clé reste dans ce navigateur. Elle n'est envoyée qu'au serveur de l'application, qui la transmet à OpenAI et à l'API de la base de films pour vos seules requêtes ; elle n'y est ni journalisée ni enregistrée. Les réponses alimentent un cache partagé.",
+    privacy: "Votre navigateur garde la clé dans un cookie qu'aucun script de la page ne peut lire. Elle n'est envoyée qu'au serveur de ce site, qui la transmet à OpenAI et à l'API de la base de films pour vos seules requêtes ; elle n'y est ni journalisée ni enregistrée. Les réponses alimentent un cache partagé.",
     label: "Clé API OpenAI",
     remember: "Retenir sur cet appareil",
     save: "Utiliser cette clé",
@@ -739,7 +774,7 @@ function openAIKeyTexts() {
   } : {
     title: "Your OpenAI API key",
     intro: "This demo runs on your own OpenAI account: each question is billed to your key (voice, search, pictures). The examples on the home screen are free.",
-    privacy: "The key stays in this browser. It is sent only to this app's server, which passes it to OpenAI and to the movie database API for your own requests; it is never logged or stored there. Answers go into a shared cache.",
+    privacy: "Your browser keeps the key in a cookie that no script of the page can read. It is sent only to this site's server, which passes it to OpenAI and to the movie database API for your own requests; it is never logged or stored there. Answers go into a shared cache.",
     label: "OpenAI API key",
     remember: "Remember on this device",
     save: "Use this key",
@@ -785,13 +820,15 @@ function openOpenAIKeyDialog({ retry = null, reason = "" } = {}) {
   openAIKeyDialog.querySelector(".openaiKeyCancel").textContent = t.cancel;
   const forgetButton = openAIKeyDialog.querySelector(".openaiKeyForget");
   forgetButton.textContent = t.forget;
-  forgetButton.hidden = !readStoredOpenAIKey();
+  forgetButton.hidden = !hasOpenAIKey();
   openAIKeyDialog.querySelector(".openaiKeyGet").textContent = t.getKey;
   openAIKeyDialog.querySelector("#openaiKeyRemember").checked = openAIKeyRemembered();
   const input = openAIKeyDialog.querySelector("#openaiKeyInput");
   input.value = "";
   if (reason === "openai_key_refused" || reason === "openai_key_required") {
-    forgetOpenAIKey();
+    // Locally only: the server cookie is replaced by the next key saved. Deleting it here would
+    // also delete a key saved while this refused request was still in flight.
+    openAIKeyPresent = false;
     forgetButton.hidden = true;
     setOpenAIKeyStatus(t.required, "error");
   } else {
@@ -827,11 +864,7 @@ async function submitOpenAIKey() {
   saveButton.disabled = true;
   setOpenAIKeyStatus(t.checking, "busy");
   try {
-    // Explicit header: the candidate key, not the stored one (the wrapper leaves it as is).
-    const response = await window.fetch(appUrl("openai-key/check"), {
-      method: "POST",
-      headers: { [OPENAI_KEY_HEADER]: key },
-    });
+    const response = await saveOpenAIKey(key, openAIKeyDialog.querySelector("#openaiKeyRemember").checked);
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       const code = body?.detail?.error_code || "";
@@ -839,7 +872,6 @@ async function submitOpenAIKey() {
       clientLog("openai_key_check", { ok: false, code });
       return;
     }
-    storeOpenAIKey(key, openAIKeyDialog.querySelector("#openaiKeyRemember").checked);
     input.value = "";
     const missing = Array.isArray(body.missing_models) ? body.missing_models : [];
     clientLog("openai_key_check", { ok: true, missing_models: missing });
@@ -19272,6 +19304,7 @@ clearRetainedContext();
 clientLog("realtime_support", realtimeSupportSnapshot("page load"));
 
 setupOpenAIKeyDialog();  // VOICE-AGENT-277, BYOK mode only
+migrateStoredOpenAIKey();  // 1.19.0: a key left in browser storage moves into the cookie
 setupTaskSpeedSettings();
 setupTaskModelSettings();
 

@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -53,14 +53,29 @@ APP_VERSION = _read_app_version()
 
 # --- Bring your own OpenAI key (VOICE-AGENT-277, FASTAPI-TEXT2SQL-409) -----------------------
 # Two deployments of one image. The owner instance (BYOK_REQUIRED unset) pays OpenAI with
-# OPENAI_API_KEY from its env file. The public demo (BYOK_REQUIRED=1, /voice-demo/) reads no key
-# from the environment at all: the page sends the visitor's key in the X-OpenAI-Key header of
-# every call to this server, and that key pays every OpenAI call of the request, the Realtime
-# session included, and is forwarded to the text2SQL API, which holds no key either.
+# OPENAI_API_KEY from its env file. The public demo (BYOK_REQUIRED=1) reads no key from the
+# environment at all: the visitor's key pays every OpenAI call of the request, the Realtime
+# session included, and is forwarded to the text2SQL API (header X-OpenAI-Key), which holds no
+# key either.
+#
+# Since 1.19.0 the key travels in an HttpOnly cookie, set by POST /openai-key once OpenAI has
+# accepted the key. No script of the page can read an HttpOnly cookie, so a script-injection flaw
+# anywhere on the same host cannot steal the key (it could at most make requests that spend it).
+# Until 1.18.x the page kept the key in sessionStorage or localStorage, which every script of the
+# host can read, and sent it in a header; the page now hands any such stored key to the server
+# once and erases it. The browser never needs the key: the voice goes browser to OpenAI, but this
+# server opens the Realtime session (/session) and makes every other OpenAI call.
+#
+# The cookie has the name and format of t2s-front's demo mode (lib/byok.inc.php, cookie
+# "t2sopenaikey", the raw key), so the two apps served on one host with one cookie path share a
+# single key: typed once, forgotten once.
+#
 # The key lives in a ContextVar for the duration of one request, never in a global (two
 # visitors at once would pay for each other); it is never logged, written or echoed.
 BYOK_REQUIRED = os.getenv("BYOK_REQUIRED", "").strip().lower() in {"1", "true", "yes", "on"}
-OPENAI_KEY_HEADER = "X-OpenAI-Key"
+OPENAI_KEY_HEADER = "X-OpenAI-Key"  # to the text2SQL API only; the page no longer sends it
+OPENAI_KEY_COOKIE = "t2sopenaikey"
+OPENAI_KEY_REMEMBER_SECONDS = 30 * 24 * 3600  # "Remember on this device", as in t2s-front
 _OPENAI_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{20,512}$")
 _request_openai_key: contextvars.ContextVar[str] = contextvars.ContextVar("request_openai_key", default="")
 
@@ -68,6 +83,41 @@ _request_openai_key: contextvars.ContextVar[str] = contextvars.ContextVar("reque
 def _well_formed_openai_key(value: str) -> str:
     strkey = (value or "").strip()
     return strkey if _OPENAI_KEY_PATTERN.match(strkey) else ""
+
+
+def parse_openai_key_cookie(cookie_header: str) -> str:
+    """The visitor's key out of a Cookie header, "" when absent or not the shape of a key.
+
+    When the browser holds several cookies of that name (two paths), the first well-formed one
+    wins: the most specific path, as on the t2s-front side, unless it is an emptied leftover.
+    """
+    for part in (cookie_header or "").split(";"):
+        name, _, value = part.strip().partition("=")
+        if name == OPENAI_KEY_COOKIE:
+            strkey = _well_formed_openai_key(value)
+            if strkey:
+                return strkey
+    return ""
+
+
+_COOKIE_PATH_PATTERN = re.compile(r"^/[A-Za-z0-9/_.-]*$")
+
+
+def openai_key_cookie_path(forwarded_prefix: str) -> str:
+    """Path of the key cookie: OPENAI_KEY_COOKIE_PATH when set, else the app's public prefix.
+
+    Behind the proxy on a shared host the app lives under a prefix (X-Forwarded-Prefix
+    "/voice-demo"), and the cookie stays under it, so it never reaches the other apps of the host.
+    On a host of its own the prefix is empty and the path is "/", which is also what lets
+    t2s-front's demo pages on that host (with T2S_BYOK_COOKIE_PATH=/) read the same cookie.
+    """
+    configured = (os.getenv("OPENAI_KEY_COOKIE_PATH") or "").strip()
+    if _COOKIE_PATH_PATTERN.match(configured):
+        return configured if configured.endswith("/") else configured + "/"
+    prefix = (forwarded_prefix or "").strip().rstrip("/")
+    if prefix and _COOKIE_PATH_PATTERN.match(prefix):
+        return prefix + "/"
+    return "/"
 
 
 # --- Speed per task (2026-11-15) --------------------------------------------------------------
@@ -156,8 +206,8 @@ class _OpenAIKeyContext:
 
     Pure ASGI rather than BaseHTTPMiddleware, so the endpoint runs in this very context and
     asyncio.to_thread / create_task copy it into their workers. In BYOK mode the key comes from
-    the request header only; otherwise from OPENAI_API_KEY, read per request so a recreated
-    container with a new env file needs nothing else.
+    the visitor's HttpOnly cookie only; otherwise from OPENAI_API_KEY, read per request so a
+    recreated container with a new env file needs nothing else.
     """
 
     def __init__(self, app_):
@@ -167,20 +217,16 @@ class _OpenAIKeyContext:
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return
-        if BYOK_REQUIRED:
-            strkey = ""
-            for name, value in scope.get("headers") or []:
-                if name.decode("latin-1").lower() == OPENAI_KEY_HEADER.lower():
-                    strkey = _well_formed_openai_key(value.decode("latin-1"))
-                    break
-        else:
-            strkey = (os.getenv("OPENAI_API_KEY") or "").strip()
-        token = _request_openai_key.set(strkey)
         cookie_header = ""
         for name, value in scope.get("headers") or []:
             if name.decode("latin-1").lower() == "cookie":
                 cookie_header = value.decode("latin-1")
                 break
+        if BYOK_REQUIRED:
+            strkey = parse_openai_key_cookie(cookie_header)
+        else:
+            strkey = (os.getenv("OPENAI_API_KEY") or "").strip()
+        token = _request_openai_key.set(strkey)
         speed_token = _request_task_speeds.set(parse_task_speeds(cookie_header))
         model_token = _request_task_models.set(parse_task_models(cookie_header))
         try:
@@ -224,7 +270,7 @@ def require_openai_api_key() -> str:
 
 if BYOK_REQUIRED:
     print("[startup] BYOK_REQUIRED=1: every OpenAI call is paid with the visitor's key "
-          "(header X-OpenAI-Key); OPENAI_API_KEY in the environment is ignored.", flush=True)
+          f"(HttpOnly cookie {OPENAI_KEY_COOKIE}); OPENAI_API_KEY in the environment is ignored.", flush=True)
 
 
 def _read_lexicons() -> tuple[dict, str]:
@@ -3283,9 +3329,14 @@ async def index() -> HTMLResponse:
     html = html.replace("__LEXICONS_JSON__", LEXICONS_JSON)
     # VOICE-AGENT-277: the page asks for the visitor's OpenAI key only in BYOK mode.
     html = html.replace("__BYOK_REQUIRED__", "1" if BYOK_REQUIRED else "0")
+    # Whether the visitor's cookie holds a key, never the key itself: the page cannot read the
+    # HttpOnly cookie, and needs to know whether a paid action can go ahead or asks for a key.
+    html = html.replace("__OPENAI_KEY_PRESENT__", "1" if BYOK_REQUIRED and openai_api_key() else "0")
     return HTMLResponse(
         html.replace("__APP_VERSION__", APP_VERSION),
-        headers={"Cache-Control": "no-cache, must-revalidate"},
+        # private + Vary: the page carries the openai-key-present flag of THIS visitor's cookie,
+        # so no shared cache may hand it to someone else.
+        headers={"Cache-Control": "private, no-cache, must-revalidate", "Vary": "Cookie"},
     )
 
 
@@ -3331,18 +3382,12 @@ async def list_souls() -> dict[str, Any]:
     }
 
 
-@app.post("/openai-key/check")
-async def check_openai_key() -> dict[str, Any]:
-    """VOICE-AGENT-277: is the visitor's key accepted by OpenAI, and can it reach our models?
+async def _check_openai_key_with_openai(strkey: str) -> list[str]:
+    """One free call (`GET /v1/models`) with the candidate key: the models we need that it lacks.
 
-    One free call (`GET /v1/models`) with the key from the X-OpenAI-Key header. Answers
-    ``{"ok": true, "missing_models": [...]}`` or 401 with a reason the page shows as is. The
-    key itself is never logged; the log keeps the outcome only.
+    Raises the HTTPException the page shows as is when OpenAI refuses the key or cannot be
+    reached. The key itself is never logged; the log keeps the outcome only.
     """
-    strkey = openai_api_key()
-    if not strkey:
-        raise HTTPException(status_code=401, detail={
-            "error_code": "openai_key_required", "error": "No key, or not the shape of an OpenAI key."})
     try:
         async with httpx.AsyncClient(timeout=20) as client:
             response = await client.get("https://api.openai.com/v1/models",
@@ -3366,7 +3411,110 @@ async def check_openai_key() -> dict[str, Any]:
     }
     missing = sorted(model for model in wanted if model and model not in available)
     write_client_log("openai_key_check", {"ok": True, "missing_models": missing})
-    return {"ok": True, "missing_models": missing}
+    return missing
+
+
+def _openai_key_cookie_secure(request: Request) -> bool:
+    """Secure everywhere except on a local checkout served in plain HTTP.
+
+    Behind the reverse proxy the site is HTTPS although uvicorn only sees HTTP, so the flag is
+    decided by the host name, as in t2s-front.
+    """
+    host = (request.headers.get("host") or "").lower()
+    return not re.fullmatch(r"(localhost|127\.0\.0\.1)(:\d+)?", host)
+
+
+def _require_byok_mode() -> None:
+    if not BYOK_REQUIRED:
+        # The owner instance pays with its own key: there is nothing for a visitor to set.
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def _same_site_request(request: Request) -> bool:
+    """Refuse a key change asked by another site (a form or a script elsewhere).
+
+    SameSite=Lax already keeps the cookie off cross-site POSTs; this check also stops another
+    site from planting its own key in the visitor's browser (its questions would then be billed
+    to, and readable by, the other site's account). Origin must name this very host and scheme
+    (X-Forwarded-Proto behind the proxy, which ends TLS).
+    """
+    site = (request.headers.get("sec-fetch-site") or "").lower()
+    if site and site not in ("same-origin", "none"):
+        return False
+    origin = (request.headers.get("origin") or "").strip().lower()
+    if origin:
+        host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").lower()
+        scheme = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+        return bool(host) and origin == f"{scheme}://{host}"
+    return True
+
+
+@app.get("/openai-key")
+async def openai_key_status() -> dict[str, Any]:
+    """Does the visitor's cookie hold a key? Never the key itself."""
+    _require_byok_mode()
+    return {"present": bool(openai_api_key())}
+
+
+@app.post("/openai-key")
+async def save_openai_key(request: Request) -> JSONResponse:
+    """VOICE-AGENT-277: check the visitor's key with OpenAI, then keep it in an HttpOnly cookie.
+
+    Body: ``{"key": "sk-...", "remember": true|false}``. ``remember`` makes the cookie last 30
+    days instead of the browser session. Answers ``{"ok": true, "missing_models": [...]}``, or
+    401 with a reason the page shows as is; nothing is stored when OpenAI refuses the key.
+    """
+    _require_byok_mode()
+    if not _same_site_request(request):
+        raise HTTPException(status_code=403, detail={
+            "error_code": "openai_key_cross_site", "error": "A key can only be set from this site."})
+    # JSON only: a cross-site form or text/plain post cannot send this type without a CORS
+    # preflight, which this server never grants.
+    if not (request.headers.get("content-type") or "").lower().startswith("application/json"):
+        raise HTTPException(status_code=415, detail={
+            "error_code": "openai_key_malformed", "error": "Send the key as JSON."})
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    strkey = _well_formed_openai_key(str(body.get("key") or ""))
+    if not strkey:
+        raise HTTPException(status_code=400, detail={
+            "error_code": "openai_key_malformed", "error": "That is not the shape of an OpenAI key."})
+    missing = await _check_openai_key_with_openai(strkey)
+    response = JSONResponse({"ok": True, "missing_models": missing},
+                            headers={"Cache-Control": "no-store"})
+    response.set_cookie(
+        OPENAI_KEY_COOKIE,
+        strkey,
+        max_age=OPENAI_KEY_REMEMBER_SECONDS if body.get("remember") is True else None,
+        path=openai_key_cookie_path(request.headers.get("x-forwarded-prefix") or ""),
+        secure=_openai_key_cookie_secure(request),
+        httponly=True,
+        samesite="lax",
+    )
+    return response
+
+
+@app.post("/openai-key/forget")
+async def forget_openai_key(request: Request) -> JSONResponse:
+    """Remove the visitor's key cookie (and with it t2s-front's key when they share the path)."""
+    _require_byok_mode()
+    if not _same_site_request(request):
+        raise HTTPException(status_code=403, detail={
+            "error_code": "openai_key_cross_site", "error": "A key can only be removed from this site."})
+    response = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+    response.delete_cookie(
+        OPENAI_KEY_COOKIE,
+        path=openai_key_cookie_path(request.headers.get("x-forwarded-prefix") or ""),
+        secure=_openai_key_cookie_secure(request),
+        httponly=True,
+        samesite="lax",
+    )
+    write_client_log("openai_key_forgotten", {})
+    return response
 
 
 @app.post("/session", response_class=PlainTextResponse)
