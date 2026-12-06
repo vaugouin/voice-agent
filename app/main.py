@@ -5186,6 +5186,7 @@ async def get_health() -> dict[str, Any]:
         "api_reachable": False,
         "api_version": None,
         "api_ready": None,
+        "api_instance": None,
     }
     try:
         async with httpx.AsyncClient(timeout=10) as client:
@@ -5212,6 +5213,12 @@ async def get_health() -> dict[str, Any]:
         # key null says "this upstream cannot tell me" rather than inventing a version.
         result["api_version"] = body.get("api_version")
         result["api_ready"] = body.get("bktrees_ready")
+        # The name of the API instance that answers (blue, green, violet, brown), shown read-only
+        # in the About screen next to its version. Kept only when it looks like a name, since it
+        # ends up in the page.
+        instance = body.get("instance")
+        if isinstance(instance, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,30}", instance.strip().lower()):
+            result["api_instance"] = instance.strip().lower()
     return result
 
 

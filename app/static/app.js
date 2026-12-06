@@ -1458,7 +1458,46 @@ function setAppMenuScreen(screenName, { focus = true, returnFocus = null } = {})
   }
 }
 
+// The API instance and version that answer this app, read-only in the About screen: a visitor
+// cannot pick an instance, the server decides (runtime/text2sql-url). Read from /tool/health,
+// which asks the API's own health probe and costs no tokens. The line stays hidden when the API
+// cannot tell (unreachable, or an instance too old to report its name and version).
+const API_INSTANCE_DOTS = { blue: "🔵", green: "🟢", violet: "🟣", brown: "🟤" };
+
+async function refreshAboutApiVersion() {
+  const line = document.getElementById("aboutApiVersion");
+  if (!line) {
+    return;
+  }
+  try {
+    const response = await fetch(appUrl("tool/health"));
+    if (!response.ok) {
+      return;
+    }
+    const health = await response.json();
+    const version = typeof health.api_version === "string" ? health.api_version : "";
+    const instance = typeof health.api_instance === "string" ? health.api_instance : "";
+    if (!version && !instance) {
+      return;
+    }
+    const parts = [];
+    if (instance) {
+      parts.push(`${API_INSTANCE_DOTS[instance] || "⚪"} ${instance}`);
+    }
+    if (version) {
+      parts.push(version);
+    }
+    line.textContent = `API ${parts.join(" · ")}`;
+    line.hidden = false;
+  } catch {
+    // Leave the line as it was: the About screen must open even when the API is down.
+  }
+}
+
 function openAppMenuScreen(screenName, triggerElement) {
+  if (screenName === "about") {
+    refreshAboutApiVersion();
+  }
   setAppMenuScreen(screenName, {
     focus: true,
     returnFocus: triggerElement instanceof HTMLElement ? triggerElement : null,
