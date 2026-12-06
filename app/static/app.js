@@ -1458,17 +1458,14 @@ function setAppMenuScreen(screenName, { focus = true, returnFocus = null } = {})
   }
 }
 
-// The API instance and version that answer this app, read-only in the About screen: a visitor
-// cannot pick an instance, the server decides (runtime/text2sql-url). Read from /tool/health,
-// which asks the API's own health probe and costs no tokens. The line stays hidden when the API
-// cannot tell (unreachable, or an instance too old to report its name and version).
+// The API instance (colour) and version that answer this app, read-only in the About and
+// Settings screens: a visitor cannot pick an instance, the server decides
+// (runtime/text2sql-url). Read from /tool/health, which asks the API's own health probe and
+// costs no tokens. The lines stay hidden when the API cannot tell (unreachable, or an instance
+// too old to report its name and version).
 const API_INSTANCE_DOTS = { blue: "🔵", green: "🟢", violet: "🟣", brown: "🟤" };
 
-async function refreshAboutApiVersion() {
-  const line = document.getElementById("aboutApiVersion");
-  if (!line) {
-    return;
-  }
+async function refreshApiVersionLines() {
   try {
     const response = await fetch(appUrl("tool/health"));
     if (!response.ok) {
@@ -1485,18 +1482,28 @@ async function refreshAboutApiVersion() {
       parts.push(`${API_INSTANCE_DOTS[instance] || "⚪"} ${instance}`);
     }
     if (version) {
-      parts.push(version);
+      parts.push(`version ${version}`);
     }
-    line.textContent = `API ${parts.join(" · ")}`;
-    line.hidden = false;
+    const text = parts.join(" · ");
+    const aboutLine = document.getElementById("aboutApiVersion");
+    if (aboutLine) {
+      aboutLine.textContent = `API ${text}`;
+      aboutLine.hidden = false;
+    }
+    const settingsValue = document.getElementById("settingsApiVersion");
+    const settingsBlock = document.getElementById("apiVersionSetting");
+    if (settingsValue && settingsBlock) {
+      settingsValue.textContent = text;
+      settingsBlock.hidden = false;
+    }
   } catch {
-    // Leave the line as it was: the About screen must open even when the API is down.
+    // Leave the lines as they were: the menu must open even when the API is down.
   }
 }
 
 function openAppMenuScreen(screenName, triggerElement) {
-  if (screenName === "about") {
-    refreshAboutApiVersion();
+  if (screenName === "about" || screenName === "settings") {
+    refreshApiVersionLines();
   }
   setAppMenuScreen(screenName, {
     focus: true,

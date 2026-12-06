@@ -267,6 +267,15 @@
           </span>
           <div id="taskModelPicker" class="taskSpeedPicker"></div>
         </div>
+        <!-- The API instance (colour) and version that answer this app, read-only: the server
+             decides (runtime/text2sql-url), there is nothing to choose. Filled by
+             refreshApiVersionLines() in app.js from /tool/health. -->
+        <div class="menuSpeed" id="apiVersionSetting" hidden>
+          <span>
+            <strong>API</strong>
+            <span id="settingsApiVersion"></span>
+          </span>
+        </div>
         <!-- 2026-11-15 (Philippe): the persona is the only setting left. The subtitle toggles, the
              UI language and the voice slots were not working properly and left the menu; the
              subtitle defaults still come from .env (ENABLE_SPOKEN_SUBTITLES,
