@@ -2306,6 +2306,18 @@ RECOVERY_INSTRUCTIONS = (
     "was not recognized: re-query using an alternate spelling or a more common name. "
     "If reason is ambiguous or no_sql, split the request into smaller sub-questions and "
     "call query_text2sql for each. "
+    # The API's own decline codes: it has already diagnosed the question, and `answer` holds
+    # the sentence it wrote for the user. Re-querying the same words reaches the same refusal.
+    "Three reasons mean the database service has already judged the question, and its "
+    "answer field holds a sentence written for the user: do not split or re-send the same "
+    "question. If reason is clarification_needed, the question did not say which film, series "
+    "or person it is about: if the conversation already names it, query again once with that "
+    "title or name written out; otherwise ask the user the question in answer, in your own "
+    "words. If reason is unanswerable_question, the database holds nothing that answers it "
+    "as asked: tell the user so, using answer, and offer a nearby question it can answer; "
+    "never answer from your own knowledge instead. If reason is sql_timeout, the search was "
+    "too heavy and was stopped: query again once only if you can narrow it with something "
+    "the user said (a year, a genre, a country), otherwise ask the user how to narrow it. "
     "Make at most two recovery attempts in total. Whenever a recovery query changes what "
     "the user asked — relaxing or reinterpreting a condition — state plainly in your "
     "answer what you changed and why (for example: 'No movies matched X with Y, so I "
@@ -3674,6 +3686,11 @@ def _text2sql_unresolved_entities(sql_query: str, entity_extraction: Any) -> lis
     return names
 
 
+# The API's codes for a question it understood as a request but will not answer with rows
+# (FASTAPI-TEXT2SQL-295). Each becomes the diagnostic reason as it is: see _text2sql_diagnostic.
+_TEXT2SQL_DECLINE_CODES = frozenset({"clarification_needed", "unanswerable_question", "sql_timeout"})
+
+
 def _text2sql_diagnostic(upstream_body: Any) -> dict[str, Any]:
     """Compact, actionable reason why a text2sql query returned nothing.
 
@@ -3683,7 +3700,18 @@ def _text2sql_diagnostic(upstream_body: Any) -> dict[str, Any]:
     the signal so the model can pick a recovery strategy instead of guessing.
 
     ``reason`` is one of: ``ok`` | ``transient`` | ``no_sql`` | ``sql_error`` |
-    ``entity_unresolved`` | ``verdict`` | ``ambiguous`` | ``empty_result`` | ``unknown``.
+    ``entity_unresolved`` | ``verdict`` | ``ambiguous`` | ``empty_result`` |
+    ``clarification_needed`` | ``unanswerable_question`` | ``sql_timeout`` | ``unknown``.
+
+    The last three are the API's own ``error_code`` (fastapi-text2sql 1.1.21, 2026-12-09),
+    passed through as the reason because the API has already done the diagnosis: each comes
+    with ``is_retryable`` false, no row, and an ``answer`` written for the user (the question
+    the API asks back, the reason it cannot answer, or a suggestion to narrow a query that
+    hit the time cap). Before these codes the same responses landed in ``no_sql`` or
+    ``sql_error``, whose recovery rule is "split into sub-questions and re-query": on a
+    question the API had just declined, that spent up to two more searches (about 30 s each,
+    two stronger-model calls) to reach the same refusal, and the sentence written for the
+    user was never relayed.
 
     ``verdict``: the API answered a yes/no question (representation ``verdict``, with
     ``summary_facts.verdict`` yes or no). An empty result is then the answer "no", not a
@@ -3707,7 +3735,10 @@ def _text2sql_diagnostic(upstream_body: Any) -> dict[str, Any]:
         if verdict not in ("yes", "no"):
             verdict = ""
 
-    if error_text:
+    error_code_text = str(upstream_body.get("error_code") or "")
+    if error_code_text in _TEXT2SQL_DECLINE_CODES:
+        reason = error_code_text
+    elif error_text:
         reason = "transient" if retryable else ("sql_error" if sql_query else "no_sql")
     elif unresolved:
         reason = "entity_unresolved"

@@ -13781,6 +13781,11 @@ const SEARCH_FAILURE_REASONS = new Set([
   "entity_unresolved",
   "ambiguous",
   "transient",
+  // The API's decline codes (fastapi-text2sql 1.1.21): no row, and the question was not
+  // answered, so the sheet on screen stays; the API's `answer` is what the user reads.
+  "clarification_needed",
+  "unanswerable_question",
+  "sql_timeout",
   "unknown",
 ]);
 
@@ -13821,6 +13826,9 @@ const SEARCH_FAILURE_SENTENCES = {
   ambiguous: "That could mean several things. Say which one you mean.",
   sql_error: "Something went wrong building that search.",
   transient: "The catalogue did not answer in time. Ask again in a moment.",
+  clarification_needed: "Which film, series or person do you mean? Add a title, a name or a year.",
+  unanswerable_question: "The catalogue holds nothing that answers this question as it is asked.",
+  sql_timeout: "That search was too heavy to finish. Narrow it down, with a year or a genre for example.",
   unknown: "That search did not return anything I can show.",
 };
 
