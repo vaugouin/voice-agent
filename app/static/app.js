@@ -11025,6 +11025,7 @@ function appendTitleSheetRails(body, record, { castCredits, crewCredits, seasons
     kind: "poster",
     collectionName: "adapted_series",
   });
+  appendSongList(body, record.songs, "work");
   appendTitleLocationRails(body, record); // VOICE-AGENT-227
   appendMixedRail(body, record, "movements");
   appendMixedRail(body, record, "topics");
@@ -11167,10 +11168,63 @@ function appendSourceWorkSheet(body, metrics, record) {
 // work card carries a "N of M" badge (MEMBER_COUNT of the group's members) and a mark when the
 // group itself is credited (IS_GROUP_CREDITED). The two rails are simply absent while the API
 // returns empty lists (tables not built yet). The rest of the mixed rails follow unchanged.
+// Songs (API songs / song_movies / song_series, from tmdb-movie-preprocess process 77). A film or
+// series sheet lists the songs the work uses, with who performs them in it and how the page says
+// they are used; a person or group sheet lists the songs Wikidata says they perform, then the
+// movies and series that use them as poster rails. A song has no picture, so the songs
+// themselves are chips, not a rail.
+const SONG_USAGE_LABELS = {
+  theme: ["Theme song", "Générique"],
+  original: ["Written for it", "Écrite pour l'œuvre"],
+  end_credits: ["End credits", "Générique de fin"],
+  performed_on_screen: ["Performed on screen", "Chantée à l'écran"],
+  featured: ["Featured", "Entendue"],
+  soundtrack_album: ["Soundtrack album", "Album de la BO"],
+};
+
+function songChipText(song, mode) {
+  const bits = [String(song?.SONG_TITLE || "").trim()];
+  if (!bits[0]) {
+    return "";
+  }
+  if (mode === "work") {
+    if (song.PERFORMER) { bits.push(String(song.PERFORMER).trim()); }
+    const usage = SONG_USAGE_LABELS[song.USAGE_CODE];
+    if (usage) { bits.push(uiText(usage[0], usage[1])); }
+  } else {
+    if (song.SONG_YEAR) { bits.push(String(song.SONG_YEAR)); }
+    const movies = Number(song.MOVIE_COUNT) || 0;
+    const series = Number(song.SERIE_COUNT) || 0;
+    if (movies) { bits.push(uiText(`${movies} ${movies > 1 ? "movies" : "movie"}`, `${movies} film${movies > 1 ? "s" : ""}`)); }
+    if (series) { bits.push(uiText(`${series} series`, `${series} série${series > 1 ? "s" : ""}`)); }
+  }
+  return bits.join(" · ");
+}
+
+function appendSongList(parent, songs, mode) {
+  if (!Array.isArray(songs) || !songs.length) {
+    return;
+  }
+  appendList(parent, uiText("Songs", "Chansons"), songs.map((song) => songChipText(song, mode)));
+}
+
+function appendPerformerSongRails(body, record) {
+  appendSongList(body, record.songs, "performer");
+  appendVisualRail(body, uiText("Movies using these songs", "Films utilisant ces chansons"), record.song_movies, {
+    kind: "poster",
+    collectionName: "song_movies",
+  });
+  appendVisualRail(body, uiText("TV shows using these songs", "Séries utilisant ces chansons"), record.song_series, {
+    kind: "poster",
+    collectionName: "song_series",
+  });
+}
+
 function appendGroupSheet(body, record) {
   appendVisualRail(body, uiText("Members", "Membres"), record.persons, { kind: "profile", collectionName: "persons" });
   appendVisualRail(body, uiText("Movies", "Films"), record.movies, { kind: "poster", collectionName: "movies" });
   appendVisualRail(body, uiText("TV shows", "Séries"), record.series, { kind: "poster", collectionName: "series" });
+  appendPerformerSongRails(body, record);
   appendMixedVisualSections(body, record, { skip: ["movies", "series", "persons"] });
 }
 
@@ -11717,6 +11771,7 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     }
     appendVisualRail(body, "Series", seriesCastCredits, { kind: "poster", collectionName: "series_cast" });
     appendVisualRail(body, "Series crew", seriesCrewCredits, { kind: "poster", collectionName: "series_crew" });
+    appendPerformerSongRails(body, record);
     appendMixedVisualSections(body, record);
     if (!displayedMovies) {
       appendList(
@@ -16556,6 +16611,21 @@ function compactDetailForModel(output, fallbackEntity, { verbose = false } = {})
   // title (Dracula) would blow the data channel, so they stay out of the model payload.
   delete compactDetail.adapted_movies;
   delete compactDetail.adapted_series;
+  // Songs: the poster rails of a performer's works stay out like the adapted ones; the songs
+  // themselves reach the model trimmed to what it can say aloud, 25 at most, so a long
+  // soundtrack cannot fill the 16 KB data channel.
+  delete compactDetail.song_movies;
+  delete compactDetail.song_series;
+  if (Array.isArray(compactDetail.songs)) {
+    compactDetail.songs = compactDetail.songs.slice(0, 25).map((song) => ({
+      SONG_TITLE: song.SONG_TITLE,
+      PERFORMER: song.PERFORMER,
+      USAGE_CODE: song.USAGE_CODE,
+      SONG_YEAR: song.SONG_YEAR,
+      MOVIE_COUNT: song.MOVIE_COUNT,
+      SERIE_COUNT: song.SERIE_COUNT,
+    }));
+  }
   return {
     // VOICE-AGENT-149: a second whitelist on the same path, and the one that matters most.
     // an episode sheet is exactly where the air dates are. Dropping it here would have made
