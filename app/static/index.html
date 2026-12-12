@@ -291,7 +291,7 @@
         <p>Voice via <a class="aboutLink" href="https://platform.openai.com/docs/guides/realtime" target="_blank" rel="noopener noreferrer">OpenAI Realtime API</a></p>
         <!-- Names the provider, not the models, on purpose. A spoken or typed question goes through
              several upstream LLM tasks in fastapi-text2sql (entity extraction, text-to-SQL, answer
-             entity, complex question, single value), and on 2026-10-01 they ran on two different
+             entity, entity identification, single value), and on 2026-10-01 they ran on two different
              models, gpt-4o and gpt-6-luna, with a GPT-6 campaign under way to move more of them. A
              model name here would be wrong for some tasks today and stale after the next switch.
              Inventory: Nestor projets/t2s-backlog/topics/llm-tasks.md. -->

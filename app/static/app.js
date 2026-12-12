@@ -593,7 +593,7 @@ const TASK_SPEED_COOKIE = "t2s_task_speed";
 const TASK_SPEED_TASKS = [
   ["entity_extraction", "Entity extraction"],
   ["text2sql", "Text-to-SQL"],
-  ["complex", "Complex questions"],
+  ["complex", "Entity identification"],
   ["result_entity", "Answer-entity classifier"],
   ["vision", "Picture recognition"],
 ];
