@@ -79,25 +79,42 @@ OPENAI_KEY_REMEMBER_SECONDS = 30 * 24 * 3600  # "Remember on this device", as in
 _OPENAI_KEY_PATTERN = re.compile(r"^[A-Za-z0-9_\-]{20,512}$")
 _request_openai_key: contextvars.ContextVar[str] = contextvars.ContextVar("request_openai_key", default="")
 
+# Google (Gemini) and Anthropic (Claude) keys, 2026-12-15. They pay only the text2SQL API's
+# model calls (the voice stays on OpenAI Realtime, so the OpenAI key stays required for it).
+# Same handling as the OpenAI key: in the demo, HttpOnly cookies set by POST /google-key and
+# /anthropic-key once the provider has accepted the key (names shared with t2s-front, which
+# writes the same cookies when both apps share a host and the path "/"); on the owner instance,
+# GOOGLE_API_KEY and ANTHROPIC_API_KEY from the environment, both optional. The demo never
+# reads a key from the environment, for any provider.
+EXTRA_KEY_PROVIDERS = ("google", "anthropic")
+PROVIDER_KEY_COOKIES = {"openai": OPENAI_KEY_COOKIE, "google": "t2sgooglekey", "anthropic": "t2santhropickey"}
+PROVIDER_KEY_ENV = {"openai": "OPENAI_API_KEY", "google": "GOOGLE_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+_request_extra_keys: contextvars.ContextVar[dict] = contextvars.ContextVar("request_extra_keys", default={})
+
 
 def _well_formed_openai_key(value: str) -> str:
     strkey = (value or "").strip()
     return strkey if _OPENAI_KEY_PATTERN.match(strkey) else ""
 
 
-def parse_openai_key_cookie(cookie_header: str) -> str:
-    """The visitor's key out of a Cookie header, "" when absent or not the shape of a key.
+def parse_key_cookie(cookie_header: str, cookie_name: str) -> str:
+    """A visitor's key out of a Cookie header, "" when absent or not the shape of a key.
 
     When the browser holds several cookies of that name (two paths), the first well-formed one
     wins: the most specific path, as on the t2s-front side, unless it is an emptied leftover.
+    The three providers' keys share one shape check, the one t2s-front applies too.
     """
     for part in (cookie_header or "").split(";"):
         name, _, value = part.strip().partition("=")
-        if name == OPENAI_KEY_COOKIE:
+        if name == cookie_name:
             strkey = _well_formed_openai_key(value)
             if strkey:
                 return strkey
     return ""
+
+
+def parse_openai_key_cookie(cookie_header: str) -> str:
+    return parse_key_cookie(cookie_header, OPENAI_KEY_COOKIE)
 
 
 _COOKIE_PATH_PATTERN = re.compile(r"^/[A-Za-z0-9/_.-]*$")
@@ -161,29 +178,176 @@ def task_speed_fields() -> dict[str, bool]:
     return fields
 
 
-# --- Model per task (2026-11-17) --------------------------------------------------------------
-# Same pattern as the speed: the Settings screen picks a model for each API task, the page keeps
-# it in the cookie below ("text2sql:gpt-6.2-sol,vision:gpt-6.2-astra" URL-encoded), and
-# build_text2sql_request_json() sends it as the API's llm_model_* field. "API default" stores
-# nothing, so the default request is unchanged. The lists mirror t2s-front's settings
-# (global-light.inc.php), OpenAI models only: in the demo the visitor's key pays. A name outside
-# the list is dropped here, whatever the cookie says. Keep in step with TASK_MODEL_CHOICES in app.js.
-# 2026-11-28: gpt-6.1-sol and gpt-6-astra leave every list, as in t2s-front on 2026-11-26, each
-# replaced by its 6.2 successor; a saved cookie naming one of them falls back to the API default.
+# --- Model per task (2026-11-17, provider choice 2026-12-15) ---------------------------------
+# The Settings screen picks a model for each API task, and the page keeps the choice in the
+# cookie below ("text2sql:gemini-3.8-flash,embeddings:gemini-embedding-2" URL-encoded).
+#
+# Since 2026-12-15 this app keeps no list of models of its own: the lists, grouped by provider
+# (OpenAI, Google, Anthropic) with each provider's default, come from the API's GET /models,
+# cached here about five minutes (model_catalogue()). A choice is only possible when the visitor
+# (demo) or the environment (owner instance) holds the key of the model's provider; a stored
+# choice whose key is gone falls back to the default of the first provider that has a key, in
+# the order openai, google, anthropic, the API's own rule, and Settings says so. The search then
+# always sends explicit model names, so the API never resolves "default" itself, plus the key
+# header of each provider those models need, and only those.
+#
+# When GET /models is unavailable (an API instance older than the endpoint answers 404), the
+# request goes out as before the catalogue existed: no llm_model_* field, no embedding_model,
+# and the OpenAI key alone. Keeping a hard-coded copy of the lists as a fallback was rejected:
+# it is exactly the copy that drifted from t2s-front and the API before.
 TASK_MODEL_COOKIE = "t2s_task_model"
-_GPT6_TEXT_MODELS = ("gpt-6-sol", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6-luna")
-TASK_MODEL_FIELDS = {
-    "entity_extraction": ("llm_model_entity_extraction", _GPT6_TEXT_MODELS),
-    "text2sql": ("llm_model_text2sql", _GPT6_TEXT_MODELS),
-    "complex": ("llm_model_complex", _GPT6_TEXT_MODELS),
-    "result_entity": ("llm_model_result_entity", _GPT6_TEXT_MODELS + ("gpt-6-luna-decisions",)),
-    "vision": ("llm_model_vision", ("gpt-6.2-astra", "gpt-6.2-sol")),
+MODEL_TASKS = ("entity_extraction", "text2sql", "complex", "result_entity", "vision", "embeddings")
+MODEL_PROVIDERS = ("openai", "google", "anthropic")  # also the order of the default pick
+PROVIDER_LABELS = {"openai": "OpenAI", "google": "Google", "anthropic": "Anthropic"}
+PROVIDER_KEY_PAGES = {
+    "openai": "https://platform.openai.com/api-keys",
+    "google": "https://aistudio.google.com/apikey",
+    "anthropic": "https://console.anthropic.com/settings/keys",
 }
+PROVIDER_KEY_HEADERS = {"openai": "X-OpenAI-Key", "google": "X-Google-Key", "anthropic": "X-Anthropic-Key"}
+# The API's rule (fastapi-text2sql model_catalogue.provider_of). The bare name "gemma-4" is not
+# matched on purpose: the API sends it to OpenRouter with its own key, so no visitor key applies.
+_MODEL_PROVIDER_PREFIXES = (
+    ("gpt-", "openai"), ("o1", "openai"), ("o3", "openai"), ("o4", "openai"),
+    ("chatgpt-", "openai"), ("text-embedding-", "openai"),
+    ("gemini-", "google"), ("gemma-4-", "google"),
+    ("claude-", "anthropic"),
+)
+_MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+MODEL_CATALOGUE_TTL_SECONDS = 300
+# An unreachable API is asked again sooner than a 404, which only a redeploy changes.
+MODEL_CATALOGUE_ERROR_TTL_SECONDS = 60
+_model_catalogue_cache: dict[str, Any] = {"url": "", "until": 0.0, "catalogue": None}
 _request_task_models: contextvars.ContextVar[dict] = contextvars.ContextVar("request_task_models", default={})
 
 
+def provider_of(model: str) -> str:
+    """openai, google or anthropic for a model name; "" for a name no rule knows."""
+    name = str(model or "").strip().lower()
+    for prefix, provider in _MODEL_PROVIDER_PREFIXES:
+        if name.startswith(prefix):
+            return provider
+    return ""
+
+
+def normalize_model_catalogue(body: Any) -> dict[str, dict] | None:
+    """The tasks of a GET /models body, checked: {task: {field, models, defaults}}, or None.
+
+    Only the six known tasks and the three known providers are kept, and a model is kept only in
+    the group of the provider its name belongs to, so the key headers derived from a name always
+    match the group the visitor picked it from. A default that is not in its own list is
+    dropped. None when nothing usable is left (then the app behaves as without the endpoint).
+    """
+    if not isinstance(body, dict) or not isinstance(body.get("tasks"), dict):
+        return None
+    tasks: dict[str, dict] = {}
+    for task in MODEL_TASKS:
+        entry = body["tasks"].get(task)
+        if not isinstance(entry, dict):
+            continue
+        field = str(entry.get("field") or "")
+        if not re.fullmatch(r"(llm_model_[a-z0-9_]+|embedding_model)", field):
+            continue
+        raw_models = entry.get("models") if isinstance(entry.get("models"), dict) else {}
+        raw_defaults = entry.get("defaults") if isinstance(entry.get("defaults"), dict) else {}
+        models: dict[str, list[str]] = {}
+        defaults: dict[str, str] = {}
+        for provider in MODEL_PROVIDERS:
+            names = [
+                str(name) for name in (raw_models.get(provider) or [])
+                if isinstance(name, str) and _MODEL_NAME_PATTERN.match(name) and provider_of(name) == provider
+            ]
+            names = list(dict.fromkeys(names))
+            if not names:
+                continue
+            models[provider] = names
+            default = raw_defaults.get(provider)
+            if isinstance(default, str) and default in names:
+                defaults[provider] = default
+        if models:
+            tasks[task] = {"field": field, "models": models, "defaults": defaults}
+    return tasks or None
+
+
+def filter_catalogue(catalogue: dict[str, dict] | None, providers: set[str] | frozenset[str]) -> dict[str, dict]:
+    """The catalogue cut to the providers whose key is present; a task keeps its entry even empty."""
+    filtered: dict[str, dict] = {}
+    for task, entry in (catalogue or {}).items():
+        models = {p: list(names) for p, names in entry["models"].items() if p in providers}
+        defaults = {p: name for p, name in entry["defaults"].items() if p in models}
+        filtered[task] = {"field": entry["field"], "models": models, "defaults": defaults}
+    return filtered
+
+
+def default_model_for(entry: dict) -> str:
+    """The default of the first provider of the entry, in the order openai, google, anthropic.
+
+    A provider without a declared default gives its first model. "" when the entry has no model
+    (the embeddings with only an Anthropic key).
+    """
+    for provider in MODEL_PROVIDERS:
+        names = entry["models"].get(provider)
+        if names:
+            return entry["defaults"].get(provider) or names[0]
+    return ""
+
+
+def resolve_task_models(
+    catalogue: dict[str, dict] | None,
+    providers: set[str] | frozenset[str],
+    stored: dict[str, str],
+) -> dict[str, dict]:
+    """The model each task runs with: {task: {field, model, provider, stored, fallback}}.
+
+    ``stored`` is the Settings choice (cookie). It wins when its provider has a key and the
+    catalogue lists it for that task; otherwise the task takes default_model_for() on the
+    catalogue cut to the available providers, and ``fallback`` is true when a stored choice was
+    set aside that way, which is what Settings tells the visitor. ``model`` is "" when no
+    available provider serves the task.
+    """
+    resolved: dict[str, dict] = {}
+    for task, entry in filter_catalogue(catalogue, providers).items():
+        choice = str(stored.get(task) or "")
+        allowed = {name for names in entry["models"].values() for name in names}
+        model = choice if choice in allowed else default_model_for(entry)
+        resolved[task] = {
+            "field": entry["field"],
+            "model": model,
+            "provider": provider_of(model),
+            "stored": choice,
+            "fallback": bool(choice) and model != choice,
+        }
+    return resolved
+
+
+def model_request_fields(resolved: dict[str, dict]) -> dict[str, str]:
+    """The llm_model_* and embedding_model fields of a search, one explicit name per task."""
+    return {entry["field"]: entry["model"] for entry in resolved.values() if entry["model"]}
+
+
+def needed_key_providers(resolved: dict[str, dict], *, with_image: bool) -> set[str]:
+    """The providers whose key a search needs: those of its models, vision's only with a picture."""
+    return {
+        entry["provider"] for task, entry in resolved.items()
+        if entry["provider"] and (with_image or task != "vision")
+    }
+
+
+def provider_key_headers(providers: set[str], keys: dict[str, str]) -> dict[str, str]:
+    """{header: key} for each of these providers that has a key; nothing for the others."""
+    return {
+        PROVIDER_KEY_HEADERS[provider]: keys[provider]
+        for provider in MODEL_PROVIDERS
+        if provider in providers and keys.get(provider)
+    }
+
+
 def parse_task_models(cookie_header: str) -> dict[str, str]:
-    """Read the model cookie out of a Cookie header: {task: model}, API default and unknown names omitted."""
+    """Read the model cookie out of a Cookie header: {task: model name}.
+
+    Only the shape is checked here; whether the name is offered, and whether its key is present,
+    is decided per request against the catalogue (resolve_task_models()).
+    """
     models: dict[str, str] = {}
     for part in (cookie_header or "").split(";"):
         name, _, value = part.strip().partition("=")
@@ -191,14 +355,44 @@ def parse_task_models(cookie_header: str) -> dict[str, str]:
             continue
         for item in unquote(value).split(","):
             task, _, model = item.strip().partition(":")
-            if task in TASK_MODEL_FIELDS and model in TASK_MODEL_FIELDS[task][1]:
+            if task in MODEL_TASKS and _MODEL_NAME_PATTERN.match(model):
                 models[task] = model
     return models
 
 
-def task_model_fields() -> dict[str, str]:
-    """The llm_model_* fields of the current request, only the tasks given a model."""
-    return {TASK_MODEL_FIELDS[task][0]: model for task, model in _request_task_models.get().items()}
+async def model_catalogue() -> dict[str, dict] | None:
+    """GET /models of the API in service, normalised, cached about five minutes per base URL.
+
+    None when the endpoint is unavailable (404 on an older API, an error, a body of another
+    shape). The base URL is part of the cache key because the instance can be switched without
+    a restart (VOICE-AGENT-280), and two instances may run different versions.
+    """
+    base_url = text2sql_base_url()
+    now = asyncio.get_running_loop().time()
+    cache = _model_catalogue_cache
+    if cache["url"] == base_url and now < cache["until"]:
+        return cache["catalogue"]
+    api_key_name = os.getenv("TEXT2SQL_API_KEY_NAME", "X-API-Key")
+    api_key_value = os.getenv("TEXT2SQL_API_KEY_VALUE")
+    headers = {api_key_name: api_key_value} if api_key_value else {}
+    catalogue = None
+    ttl = MODEL_CATALOGUE_TTL_SECONDS
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(f"{base_url}/models", headers=headers)
+        if response.status_code == 200:
+            catalogue = normalize_model_catalogue(response.json())
+        elif response.status_code != 404:
+            ttl = MODEL_CATALOGUE_ERROR_TTL_SECONDS
+    except (httpx.HTTPError, ValueError):
+        ttl = MODEL_CATALOGUE_ERROR_TTL_SECONDS
+    cache.update({"url": base_url, "until": now + ttl, "catalogue": catalogue})
+    return catalogue
+
+
+def stored_task_models() -> dict[str, str]:
+    """The Settings choices of the current request (model cookie)."""
+    return dict(_request_task_models.get())
 
 
 class _OpenAIKeyContext:
@@ -224,9 +418,12 @@ class _OpenAIKeyContext:
                 break
         if BYOK_REQUIRED:
             strkey = parse_openai_key_cookie(cookie_header)
+            extra_keys = {p: parse_key_cookie(cookie_header, PROVIDER_KEY_COOKIES[p]) for p in EXTRA_KEY_PROVIDERS}
         else:
             strkey = (os.getenv("OPENAI_API_KEY") or "").strip()
+            extra_keys = {p: (os.getenv(PROVIDER_KEY_ENV[p]) or "").strip() for p in EXTRA_KEY_PROVIDERS}
         token = _request_openai_key.set(strkey)
+        extra_token = _request_extra_keys.set(extra_keys)
         speed_token = _request_task_speeds.set(parse_task_speeds(cookie_header))
         model_token = _request_task_models.set(parse_task_models(cookie_header))
         try:
@@ -234,6 +431,7 @@ class _OpenAIKeyContext:
         finally:
             _request_task_models.reset(model_token)
             _request_task_speeds.reset(speed_token)
+            _request_extra_keys.reset(extra_token)
             _request_openai_key.reset(token)
 
 
@@ -249,6 +447,25 @@ def openai_api_key() -> str:
     if not strkey and not BYOK_REQUIRED:
         strkey = (os.getenv("OPENAI_API_KEY") or "").strip()
     return strkey
+
+
+def provider_api_key(provider: str) -> str:
+    """The key of one provider for the current request ("" when there is none).
+
+    Outside a request the owner instance falls back to the environment, as openai_api_key()
+    does; the demo never does.
+    """
+    if provider == "openai":
+        return openai_api_key()
+    strkey = (_request_extra_keys.get() or {}).get(provider, "")
+    if not strkey and not BYOK_REQUIRED and provider in PROVIDER_KEY_ENV:
+        strkey = (os.getenv(PROVIDER_KEY_ENV[provider]) or "").strip()
+    return strkey
+
+
+def request_provider_keys() -> dict[str, str]:
+    """{provider: key} of the current request, only the providers that have one."""
+    return {p: k for p in MODEL_PROVIDERS if (k := provider_api_key(p))}
 
 
 def require_openai_api_key() -> str:
@@ -3344,6 +3561,8 @@ async def index() -> HTMLResponse:
     # Whether the visitor's cookie holds a key, never the key itself: the page cannot read the
     # HttpOnly cookie, and needs to know whether a paid action can go ahead or asks for a key.
     html = html.replace("__OPENAI_KEY_PRESENT__", "1" if BYOK_REQUIRED and openai_api_key() else "0")
+    html = html.replace("__GOOGLE_KEY_PRESENT__", "1" if BYOK_REQUIRED and provider_api_key("google") else "0")
+    html = html.replace("__ANTHROPIC_KEY_PRESENT__", "1" if BYOK_REQUIRED and provider_api_key("anthropic") else "0")
     return HTMLResponse(
         html.replace("__APP_VERSION__", APP_VERSION),
         # private + Vary: the page carries the openai-key-present flag of THIS visitor's cookie,
@@ -3527,6 +3746,173 @@ async def forget_openai_key(request: Request) -> JSONResponse:
     )
     write_client_log("openai_key_forgotten", {})
     return response
+
+
+# --- Google and Anthropic keys (2026-12-15) ---------------------------------------------------
+# Twins of /openai-key: same shape check, same same-site protection, same cookie flags and path,
+# same remember/forget behaviour. The validity check is one free listing call to the provider.
+PROVIDER_KEY_CHECKS = {
+    "google": {
+        "url": "https://generativelanguage.googleapis.com/v1beta/models",
+        "headers": lambda strkey: {"x-goog-api-key": strkey},
+        "refused": (400, 401, 403),
+    },
+    "anthropic": {
+        "url": "https://api.anthropic.com/v1/models",
+        "headers": lambda strkey: {"x-api-key": strkey, "anthropic-version": "2023-06-01"},
+        "refused": (401, 403),
+    },
+}
+
+
+async def _check_provider_key(provider: str, strkey: str) -> None:
+    """Raise the HTTPException the page shows when the provider refuses the key or is unreachable.
+
+    The key itself is never logged; the log keeps the provider and the outcome only.
+    """
+    check = PROVIDER_KEY_CHECKS[provider]
+    label = PROVIDER_LABELS[provider]
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.get(check["url"], headers=check["headers"](strkey))
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail={
+            "error_code": "provider_unreachable", "provider": provider,
+            "error": f"{label} could not be reached; try again."})
+    if response.status_code in check["refused"]:
+        write_client_log("provider_key_check", {"provider": provider, "ok": False, "status": response.status_code})
+        raise HTTPException(status_code=401, detail={
+            "error_code": "provider_key_refused", "provider": provider, "error": f"{label} refused this key."})
+    if not 200 <= response.status_code < 300:
+        write_client_log("provider_key_check", {"provider": provider, "ok": False, "status": response.status_code})
+        raise HTTPException(status_code=502, detail={
+            "error_code": "provider_unreachable", "provider": provider,
+            "error": f"{label} answered {response.status_code}; try again."})
+    write_client_log("provider_key_check", {"provider": provider, "ok": True})
+
+
+async def _save_provider_key(provider: str, request: Request) -> JSONResponse:
+    _require_byok_mode()
+    if not _same_site_request(request):
+        raise HTTPException(status_code=403, detail={
+            "error_code": "provider_key_cross_site", "provider": provider,
+            "error": "A key can only be set from this site."})
+    if not (request.headers.get("content-type") or "").lower().startswith("application/json"):
+        raise HTTPException(status_code=415, detail={
+            "error_code": "provider_key_malformed", "provider": provider, "error": "Send the key as JSON."})
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    strkey = _well_formed_openai_key(str(body.get("key") or ""))
+    if not strkey:
+        raise HTTPException(status_code=400, detail={
+            "error_code": "provider_key_malformed", "provider": provider,
+            "error": f"That is not the shape of a {PROVIDER_LABELS[provider]} key."})
+    await _check_provider_key(provider, strkey)
+    response = JSONResponse({"ok": True, "provider": provider}, headers={"Cache-Control": "no-store"})
+    response.set_cookie(
+        PROVIDER_KEY_COOKIES[provider],
+        strkey,
+        max_age=OPENAI_KEY_REMEMBER_SECONDS if body.get("remember") is True else None,
+        path=openai_key_cookie_path(request.headers.get("x-forwarded-prefix") or ""),
+        secure=_openai_key_cookie_secure(request),
+        httponly=True,
+        samesite="lax",
+    )
+    return response
+
+
+def _forget_provider_key(provider: str, request: Request) -> JSONResponse:
+    _require_byok_mode()
+    if not _same_site_request(request):
+        raise HTTPException(status_code=403, detail={
+            "error_code": "provider_key_cross_site", "provider": provider,
+            "error": "A key can only be removed from this site."})
+    response = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+    response.delete_cookie(
+        PROVIDER_KEY_COOKIES[provider],
+        path=openai_key_cookie_path(request.headers.get("x-forwarded-prefix") or ""),
+        secure=_openai_key_cookie_secure(request),
+        httponly=True,
+        samesite="lax",
+    )
+    write_client_log("provider_key_forgotten", {"provider": provider})
+    return response
+
+
+@app.get("/google-key")
+async def google_key_status() -> dict[str, Any]:
+    _require_byok_mode()
+    return {"present": bool(provider_api_key("google"))}
+
+
+@app.post("/google-key")
+async def save_google_key(request: Request) -> JSONResponse:
+    """Check the visitor's Google key with Google, then keep it in the HttpOnly cookie t2sgooglekey."""
+    return await _save_provider_key("google", request)
+
+
+@app.post("/google-key/forget")
+async def forget_google_key(request: Request) -> JSONResponse:
+    return _forget_provider_key("google", request)
+
+
+@app.get("/anthropic-key")
+async def anthropic_key_status() -> dict[str, Any]:
+    _require_byok_mode()
+    return {"present": bool(provider_api_key("anthropic"))}
+
+
+@app.post("/anthropic-key")
+async def save_anthropic_key(request: Request) -> JSONResponse:
+    """Check the visitor's Anthropic key with Anthropic, then keep it in the HttpOnly cookie t2santhropickey."""
+    return await _save_provider_key("anthropic", request)
+
+
+@app.post("/anthropic-key/forget")
+async def forget_anthropic_key(request: Request) -> JSONResponse:
+    return _forget_provider_key("anthropic", request)
+
+
+@app.get("/tool/models")
+async def get_task_models() -> JSONResponse:
+    """What the Settings screen offers per task, for THIS visitor's keys (2026-12-15).
+
+    The API's GET /models cut to the providers whose key is present, with the model each task
+    runs with now (``choice``), and ``fallback`` when a stored choice was set aside because its
+    key is gone. ``available`` is false when the API has no catalogue (older instance): Settings
+    then says the list is unavailable and the search sends no model field. Never a key, only
+    which providers have one.
+    """
+    catalogue = await model_catalogue()
+    providers = set(request_provider_keys())
+    body: dict[str, Any] = {
+        "available": catalogue is not None,
+        "providers": {p: p in providers for p in MODEL_PROVIDERS},
+        "key_pages": PROVIDER_KEY_PAGES,
+        "byok": BYOK_REQUIRED,
+        "tasks": {},
+    }
+    if catalogue is not None:
+        filtered = filter_catalogue(catalogue, providers)
+        resolved = resolve_task_models(catalogue, providers, stored_task_models())
+        for task in MODEL_TASKS:
+            if task not in filtered:
+                continue
+            entry = filtered[task]
+            body["tasks"][task] = {
+                "models": entry["models"],
+                "defaults": entry["defaults"],
+                "choice": resolved[task]["model"],
+                "stored": resolved[task]["stored"],
+                "stored_provider": provider_of(resolved[task]["stored"]),
+                "fallback": resolved[task]["fallback"],
+            }
+    # private: the answer depends on this visitor's cookies.
+    return JSONResponse(body, headers={"Cache-Control": "private, no-store", "Vary": "Cookie"})
 
 
 @app.post("/session", response_class=PlainTextResponse)
@@ -3772,6 +4158,7 @@ def build_text2sql_request_json(
     *,
     ui_language: str,
     rows_per_page: int,
+    model_fields: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     image_ref = payload.image_ref or None
     request_json = {
@@ -3805,8 +4192,10 @@ def build_text2sql_request_json(
         "complex_question_processing": complex_question_processing_enabled(),
         # Speed per task from the Settings screen (cookie t2s_task_speed); absent when normal.
         **task_speed_fields(),
-        # Model per task from the Settings screen (cookie t2s_task_model); absent on API default.
-        **task_model_fields(),
+        # Model per task (Settings, cookie t2s_task_model, resolved against GET /models by
+        # search_model_plan()): llm_model_* and embedding_model, all absent when the API has no
+        # catalogue to offer.
+        **(model_fields or {}),
     }
     return {key: value for key, value in request_json.items() if value is not None}
 
@@ -3878,9 +4267,70 @@ async def _post_text2sql_with_retry(
     raise HTTPException(status_code=502, detail=str(last_exc) if last_exc else "text2sql retry exhausted")
 
 
+async def search_model_plan(*, with_image: bool) -> tuple[dict[str, str], dict[str, str]]:
+    """The model fields and the provider key headers of one search.
+
+    With a catalogue (GET /models): one explicit model per task, and the key header of each
+    provider those models need, vision's only when the search carries a picture. Without one:
+    no model field and the OpenAI key alone, the request of the app before the catalogue.
+    """
+    catalogue = await model_catalogue()
+    keys = request_provider_keys()
+    if catalogue is None:
+        return {}, provider_key_headers({"openai"}, keys)
+    resolved = resolve_task_models(catalogue, set(keys), stored_task_models())
+    return (
+        model_request_fields(resolved),
+        provider_key_headers(needed_key_providers(resolved, with_image=with_image), keys),
+    )
+
+
+def missing_key_detail(upstream_status: int, upstream_body: Any) -> dict[str, Any] | None:
+    """The API's 401 for a missing provider key, as the page's error, or None for anything else.
+
+    The API answers ``openai_key_required`` or ``provider_key_required`` with
+    ``missing_providers``, and ``embeddings_need_one_of`` when only an Anthropic key came (Claude
+    has no embeddings model). The page names the missing providers and links to their key pages.
+    """
+    if upstream_status != 401 or not isinstance(upstream_body, dict):
+        return None
+    detail = upstream_body.get("detail")
+    if not isinstance(detail, dict):
+        return None
+    code = str(detail.get("error_code") or "")
+    if code not in ("openai_key_required", "provider_key_required"):
+        return None
+    missing = [p for p in (detail.get("missing_providers") or []) if p in MODEL_PROVIDERS]
+    if code == "openai_key_required" and not missing:
+        missing = ["openai"]
+    one_of = [p for p in (detail.get("embeddings_need_one_of") or []) if p in MODEL_PROVIDERS]
+    names = " and ".join(PROVIDER_LABELS[p] for p in missing) or "a provider"
+    error = f"This search needs a {names} API key."
+    if one_of:
+        error = "Embeddings need an OpenAI or a Google key. " + (error if missing else "")
+    result: dict[str, Any] = {
+        "error_code": code,
+        "missing_providers": missing,
+        "key_pages": {p: PROVIDER_KEY_PAGES[p] for p in dict.fromkeys(missing + one_of)},
+        "error": error.strip(),
+        "upstream_status": upstream_status,
+        "upstream_body": upstream_body,
+    }
+    if one_of:
+        result["embeddings_need_one_of"] = one_of
+    return result
+
+
 async def query_text2sql_data(payload: Text2SqlRequest) -> dict[str, Any]:
     text2sql_url = f"{text2sql_base_url()}/search/text2sql"
-    headers = text2sql_headers()
+    model_fields, key_headers = await search_model_plan(with_image=bool(payload.image_ref))
+    # The provider keys of this search replace the OpenAI key text2sql_headers() adds by default:
+    # a search sends the keys its models need, and only those.
+    headers = {
+        name: value for name, value in text2sql_headers().items()
+        if name not in PROVIDER_KEY_HEADERS.values()
+    }
+    headers.update(key_headers)
 
     rows_per_page = int(os.getenv("TEXT2SQL_ROWS_PER_PAGE", "50"))
     ui_language = resolve_ui_language(payload.ui_language, payload.query)
@@ -3888,6 +4338,7 @@ async def query_text2sql_data(payload: Text2SqlRequest) -> dict[str, Any]:
         payload,
         ui_language=ui_language,
         rows_per_page=rows_per_page,
+        model_fields=model_fields,
     )
 
     response = await _post_text2sql_with_retry(text2sql_url, request_json, headers)
@@ -3897,6 +4348,14 @@ async def query_text2sql_data(payload: Text2SqlRequest) -> dict[str, Any]:
         upstream_body: Any = response.json()
     else:
         upstream_body = response.text
+
+    key_detail = missing_key_detail(response.status_code, upstream_body)
+    if key_detail:
+        # 401 in the demo, which makes the page open the key dialog of the missing provider; on
+        # the owner instance a missing key is a deployment error, reported as the other upstream
+        # failures are.
+        write_client_log("provider_key_missing", {"missing_providers": key_detail["missing_providers"]})
+        raise HTTPException(status_code=401 if BYOK_REQUIRED else 502, detail=key_detail)
 
     if response.status_code >= 400:
         raise HTTPException(
