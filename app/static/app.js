@@ -460,6 +460,23 @@ const OPENAI_KEY_PAID_PATHS = new Set([
 let openAIKeyPendingAction = null;
 let openAIKeyPresent = document.querySelector('meta[name="openai-key-present"]')?.content === "1";
 
+// Google (Gemini) and Anthropic (Claude) keys, 2026-12-15, demo only. Same path as the OpenAI
+// key: POST google-key / anthropic-key sends the key once, the server checks it with the
+// provider and keeps it in an HttpOnly cookie (t2sgooglekey, t2santhropickey). Both are
+// optional: they only open more models in Settings for the search steps; the voice stays on
+// OpenAI Realtime, so the OpenAI key stays required. They share the OpenAI key's dialog.
+const EXTRA_KEY_PROVIDERS = {
+  google: { endpoint: "google-key", page: "https://aistudio.google.com/apikey", placeholder: "AIza...", label: "Google" },
+  anthropic: { endpoint: "anthropic-key", page: "https://console.anthropic.com/settings/keys", placeholder: "sk-ant-...", label: "Anthropic" },
+};
+const OPENAI_KEY_PAGE = "https://platform.openai.com/api-keys";
+const extraKeyPresent = {
+  google: document.querySelector('meta[name="google-key-present"]')?.content === "1",
+  anthropic: document.querySelector('meta[name="anthropic-key-present"]')?.content === "1",
+};
+// Which provider the shared key dialog is showing: "openai", "google" or "anthropic".
+let keyDialogProvider = "openai";
+
 function hasOpenAIKey() {
   return openAIKeyPresent;
 }
@@ -573,6 +590,8 @@ if (BYOK_REQUIRED && typeof window.fetch === "function") {
         const code = body?.detail?.error_code || "";
         if ((code === "openai_key_required" || code === "openai_key_refused") && path !== "openai-key") {
           openOpenAIKeyDialog({ reason: code });
+        } else if (code === "provider_key_required") {
+          openMissingProviderKeyDialog(body.detail);
         }
       } catch (_error) {
         // Not our JSON 401 (the htpasswd of the owner instance, say): leave it to the caller.
@@ -667,20 +686,62 @@ function setupTaskSpeedSettings() {
   });
 }
 
-// --- Model per task (2026-11-17) -----------------------------------------------------------
-// One drop-down per API task. The choice lives in the t2s_task_model cookie, scoped like the
-// speed cookie, and the server sends it as the API's llm_model_* field. "API default" is stored
-// as nothing at all. Keep in step with TASK_MODEL_FIELDS in app/main.py, which drops any other name.
+// --- Model per task (2026-11-17, providers 2026-12-15) --------------------------------------
+// One drop-down per API task, plus the embeddings. The choice lives in the t2s_task_model
+// cookie, scoped like the speed cookie. This script keeps no list of models: the server's
+// /tool/models hands over the API's GET /models cut to the providers whose key is present
+// (the visitor's cookies in the demo, the environment on the owner instance), grouped by
+// provider, with the model each task runs with now. A stored choice whose key is gone is set
+// aside by the server, which falls back to the default of an available provider; the note under
+// the drop-down says so. When the API has no catalogue (an older instance), Settings says the
+// list is unavailable and the search sends no model field at all.
 const TASK_MODEL_COOKIE = "t2s_task_model";
-// 2026-11-28: gpt-6.1-sol and gpt-6-astra removed, like t2s-front (replaced by their 6.2 successors).
-const GPT6_TEXT_MODELS = ["gpt-6-sol", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6-luna"];
-const TASK_MODEL_CHOICES = {
-  entity_extraction: GPT6_TEXT_MODELS,
-  text2sql: GPT6_TEXT_MODELS,
-  complex: GPT6_TEXT_MODELS,
-  result_entity: [...GPT6_TEXT_MODELS, "gpt-6-luna-decisions"],
-  vision: ["gpt-6.2-astra", "gpt-6.2-sol"],
-};
+const TASK_MODEL_TASKS = ["entity_extraction", "text2sql", "complex", "result_entity", "vision", "embeddings"];
+const MODEL_PROVIDER_ORDER = ["openai", "google", "anthropic"];
+const MODEL_PROVIDER_LABELS = { openai: "OpenAI", google: "Google", anthropic: "Anthropic" };
+const MODEL_NAME_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
+
+function settingsFrench() {
+  return activeUiLanguage === "fr" || /^fr\b/i.test(navigator.language || "");
+}
+
+function taskModelTexts() {
+  return settingsFrench() ? {
+    title: "Modèle par tâche",
+    hint: "Le modèle de chaque étape de la recherche, parmi les fournisseurs dont la clé est présente. La voix reste sur OpenAI. Enregistré sur cet appareil.",
+    tasks: {
+      entity_extraction: "Extraction des entités",
+      text2sql: "Texte vers SQL",
+      complex: "Identification des entités",
+      result_entity: "Classement de l'entité réponse",
+      vision: "Reconnaissance d'image",
+      embeddings: "Embeddings (recherche sémantique)",
+    },
+    defaultMark: "par défaut",
+    unavailable: "La liste des modèles n'est pas disponible sur cette instance de l'API : la recherche utilise ses modèles par défaut.",
+    fallback: (stored, provider, model) => `${stored} demande une clé ${provider} : ${model} est utilisé à la place.`,
+    fallbackUnknown: (stored, model) => `${stored} n'est plus proposé : ${model} est utilisé à la place.`,
+    embeddingsBlocked: "Les embeddings demandent une clé OpenAI ou Google.",
+    getKey: (provider) => `Obtenir une clé ${provider}`,
+  } : {
+    title: "Model per task",
+    hint: "Model of each search step, among the providers whose key is present. The voice stays on OpenAI. Saved on this device.",
+    tasks: {
+      entity_extraction: "Entity extraction",
+      text2sql: "Text-to-SQL",
+      complex: "Entity identification",
+      result_entity: "Answer-entity classifier",
+      vision: "Picture recognition",
+      embeddings: "Embeddings (semantic search)",
+    },
+    defaultMark: "default",
+    unavailable: "The model list is unavailable on this API instance: the search uses its default models.",
+    fallback: (stored, provider, model) => `${stored} needs a ${provider} key: using ${model} instead.`,
+    fallbackUnknown: (stored, model) => `${stored} is no longer offered: using ${model} instead.`,
+    embeddingsBlocked: "Embeddings need an OpenAI or a Google key.",
+    getKey: (provider) => `Get a ${provider} key`,
+  };
+}
 
 function readTaskModels() {
   const models = {};
@@ -690,7 +751,7 @@ function readTaskModels() {
   }
   decodeURIComponent(raw.slice(TASK_MODEL_COOKIE.length + 1)).split(",").forEach((item) => {
     const [task, model] = item.split(":");
-    if ((TASK_MODEL_CHOICES[task] || []).includes(model)) {
+    if (TASK_MODEL_TASKS.includes(task) && MODEL_NAME_PATTERN.test(model || "")) {
       models[task] = model;
     }
   });
@@ -698,7 +759,7 @@ function readTaskModels() {
 }
 
 function writeTaskModels(models) {
-  const value = Object.entries(models).filter(([task, model]) => (TASK_MODEL_CHOICES[task] || []).includes(model)).map(([task, model]) => `${task}:${model}`).join(",");
+  const value = Object.entries(models).filter(([task, model]) => TASK_MODEL_TASKS.includes(task) && MODEL_NAME_PATTERN.test(model || "")).map(([task, model]) => `${task}:${model}`).join(",");
   const path = new URL(".", window.location.href).pathname;
   const secure = window.location.protocol === "https:" ? "; Secure" : "";
   document.cookie = value
@@ -706,38 +767,114 @@ function writeTaskModels(models) {
     : `${TASK_MODEL_COOKIE}=; Path=${path}; Max-Age=0; SameSite=Lax${secure}`;
 }
 
-function setupTaskModelSettings() {
+// A short line under a drop-down. Inline style rather than a new rule, to keep the look of the
+// Settings rows without touching the shared stylesheet.
+function taskModelNote(text, link = null) {
+  const note = document.createElement("span");
+  note.className = "taskModelNote";
+  note.style.cssText = "flex-basis: 100%; color: var(--text-secondary); font-size: 0.82rem;";
+  note.textContent = text;
+  if (link) {
+    note.append(" ", link);
+  }
+  return note;
+}
+
+function keyPageLink(provider, href) {
+  const link = document.createElement("a");
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = taskModelTexts().getKey(MODEL_PROVIDER_LABELS[provider] || provider);
+  return link;
+}
+
+let taskModelSettingsSerial = 0;
+
+async function setupTaskModelSettings() {
   const picker = document.querySelector("#taskModelPicker");
   if (!picker) {
     return;
   }
-  const models = readTaskModels();
+  const serial = ++taskModelSettingsSerial;
+  const t = taskModelTexts();
+  const title = document.querySelector("#taskModelTitle");
+  const hint = document.querySelector("#taskModelHint");
+  if (title) {
+    title.textContent = t.title;
+  }
+  if (hint) {
+    hint.textContent = t.hint;
+  }
+  let catalogue = null;
+  try {
+    const response = await fetch(appUrl("tool/models"));
+    if (response.ok) {
+      catalogue = await response.json();
+    }
+  } catch (_error) {
+    catalogue = null;
+  }
+  if (serial !== taskModelSettingsSerial) {
+    return;  // a later refresh (key saved, choice changed) has already drawn the picker
+  }
   picker.replaceChildren();
-  TASK_SPEED_TASKS.forEach(([task, label]) => {
+  if (!catalogue || !catalogue.available) {
+    picker.append(taskModelNote(t.unavailable));
+    return;
+  }
+  const tasks = catalogue.tasks || {};
+  const keyPages = catalogue.key_pages || {};
+  TASK_MODEL_TASKS.forEach((task) => {
+    const entry = tasks[task];
+    if (!entry) {
+      return;
+    }
     const row = document.createElement("label");
     row.className = "taskModelRow";
     const text = document.createElement("span");
-    text.textContent = label;
+    text.textContent = t.tasks[task] || task;
+    const groups = MODEL_PROVIDER_ORDER.filter((provider) => Array.isArray(entry.models?.[provider]) && entry.models[provider].length);
+    if (!groups.length) {
+      // Only the embeddings can end here: Anthropic has no embeddings model, so with neither an
+      // OpenAI nor a Google key the search cannot run, and Settings says which keys would do.
+      const note = taskModelNote(t.embeddingsBlocked);
+      ["openai", "google"].forEach((provider) => {
+        if (keyPages[provider]) {
+          note.append(" ", keyPageLink(provider, keyPages[provider]));
+        }
+      });
+      note.style.color = "var(--error)";
+      row.append(text, note);
+      picker.append(row);
+      return;
+    }
     const select = document.createElement("select");
     select.name = `taskModel_${task}`;
-    [["", "API default"], ...TASK_MODEL_CHOICES[task].map((model) => [model, model])].forEach(([value, optionLabel]) => {
-      const option = document.createElement("option");
-      option.value = value;
-      option.textContent = optionLabel;
-      option.selected = (models[task] || "") === value;
-      select.append(option);
+    groups.forEach((provider) => {
+      const group = document.createElement("optgroup");
+      group.label = MODEL_PROVIDER_LABELS[provider] || provider;
+      entry.models[provider].forEach((model) => {
+        const option = document.createElement("option");
+        option.value = model;
+        option.textContent = entry.defaults?.[provider] === model ? `${model} (${t.defaultMark})` : model;
+        option.selected = entry.choice === model;
+        group.append(option);
+      });
+      select.append(group);
     });
     select.addEventListener("change", () => {
       const next = readTaskModels();
-      if (select.value) {
-        next[task] = select.value;
-      } else {
-        delete next[task];
-      }
+      next[task] = select.value;
       writeTaskModels(next);
-      clientLog("task_model_changed", { task, model: select.value || "default" });
+      clientLog("task_model_changed", { task, model: select.value });
+      setupTaskModelSettings();
     });
     row.append(text, select);
+    if (entry.fallback && entry.stored) {
+      const provider = MODEL_PROVIDER_LABELS[entry.stored_provider] || "";
+      row.append(taskModelNote(provider ? t.fallback(entry.stored, provider, entry.choice) : t.fallbackUnknown(entry.stored, entry.choice)));
+    }
     picker.append(row);
   });
 }
@@ -810,7 +947,10 @@ function openOpenAIKeyDialog({ retry = null, reason = "" } = {}) {
   if (typeof retry === "function") {
     openAIKeyPendingAction = retry;
   }
+  keyDialogProvider = "openai";
   const t = openAIKeyTexts();
+  openAIKeyDialog.querySelector("#openaiKeyInput").placeholder = "sk-...";
+  openAIKeyDialog.querySelector(".openaiKeyGet").href = OPENAI_KEY_PAGE;
   openAIKeyDialog.querySelector(".openaiKeyTitle").textContent = t.title;
   openAIKeyDialog.querySelector(".openaiKeyIntro").textContent = t.intro;
   openAIKeyDialog.querySelector(".openaiKeyPrivacy").textContent = t.privacy;
@@ -875,6 +1015,7 @@ async function submitOpenAIKey() {
     input.value = "";
     const missing = Array.isArray(body.missing_models) ? body.missing_models : [];
     clientLog("openai_key_check", { ok: true, missing_models: missing });
+    setupTaskModelSettings();  // the OpenAI models come back into Settings
     const action = openAIKeyPendingAction;
     if (missing.length) {
       // Accepted, with a warning the visitor reads before going on.
@@ -897,19 +1038,232 @@ async function submitOpenAIKey() {
   }
 }
 
+function providerKeyTexts(provider) {
+  const name = EXTRA_KEY_PROVIDERS[provider]?.label || provider;
+  const family = provider === "google" ? "Gemini" : "Claude";
+  return settingsFrench() ? {
+    title: `Votre clé API ${name}`,
+    intro: `Facultative. Avec une clé ${name}, les Réglages proposent aussi les modèles ${family} pour les étapes de la recherche ; la voix reste sur OpenAI. Chaque recherche qui les emploie est facturée sur cette clé.`,
+    privacy: `Votre navigateur garde la clé dans un cookie qu'aucun script de la page ne peut lire. Elle n'est envoyée qu'au serveur de ce site, qui la transmet à l'API de la base de films pour vos seules recherches ; elle n'y est ni journalisée ni enregistrée.`,
+    label: `Clé API ${name}`,
+    remember: "Retenir sur cet appareil",
+    save: "Utiliser cette clé",
+    cancel: "Annuler",
+    forget: "Oublier ma clé",
+    getKey: "Obtenir une clé",
+    checking: `Vérification de la clé auprès de ${name}…`,
+    empty: `Collez votre clé ${name}.`,
+    malformed: `Ce n'est pas la forme d'une clé ${name}.`,
+    refused: `${name} refuse cette clé.`,
+    forgotten: "Clé oubliée sur cet appareil.",
+    menuTitle: `Clé ${name}`,
+    menuText: `Facultative : les modèles ${family} pour la recherche.`,
+    missing: (names) => `Cette recherche demande une clé ${names}. Saisissez-la, ou choisissez un autre modèle dans les Réglages.`,
+    embeddings: "Les embeddings demandent une clé OpenAI ou Google.",
+    and: " et ",
+  } : {
+    title: `Your ${name} API key`,
+    intro: `Optional. With a ${name} key, Settings also offers the ${family} models for the search steps; the voice stays on OpenAI. Each search that uses them is billed to this key.`,
+    privacy: `Your browser keeps the key in a cookie that no script of the page can read. It is sent only to this site's server, which passes it to the movie database API for your own searches; it is never logged or stored there.`,
+    label: `${name} API key`,
+    remember: "Remember on this device",
+    save: "Use this key",
+    cancel: "Cancel",
+    forget: "Forget my key",
+    getKey: "Get a key",
+    checking: `Checking the key with ${name}…`,
+    empty: `Paste your ${name} key.`,
+    malformed: `That is not the shape of a ${name} key.`,
+    refused: `${name} refused this key.`,
+    forgotten: "Key forgotten on this device.",
+    menuTitle: `${name} key`,
+    menuText: `Optional: the ${family} models for the search.`,
+    missing: (names) => `This search needs a ${names} key. Enter it, or pick another model in Settings.`,
+    embeddings: "Embeddings need an OpenAI or a Google key.",
+    and: " and ",
+  };
+}
+
+function providerKeyRememberFlag(provider) {
+  return `voiceAgent.${provider}KeyRemembered`;
+}
+
+function providerKeyRemembered(provider) {
+  try {
+    return window.localStorage.getItem(providerKeyRememberFlag(provider)) === "1";
+  } catch (_error) {
+    return false;
+  }
+}
+
+function setProviderKeyRememberedFlag(provider, remember) {
+  try {
+    if (remember) {
+      window.localStorage.setItem(providerKeyRememberFlag(provider), "1");
+    } else {
+      window.localStorage.removeItem(providerKeyRememberFlag(provider));
+    }
+  } catch (_error) {
+    // Storage blocked: the box is simply shown unticked next time.
+  }
+}
+
+// The shared key dialog, showing the Google or the Anthropic key. `message` replaces the empty
+// status line (the API's refusal of a search that needed this key).
+function openProviderKeyDialog(provider, { message = "" } = {}) {
+  const info = EXTRA_KEY_PROVIDERS[provider];
+  if (!openAIKeyDialog || !info) {
+    return;
+  }
+  keyDialogProvider = provider;
+  openAIKeyPendingAction = null;
+  const t = providerKeyTexts(provider);
+  openAIKeyDialog.querySelector(".openaiKeyTitle").textContent = t.title;
+  openAIKeyDialog.querySelector(".openaiKeyIntro").textContent = t.intro;
+  openAIKeyDialog.querySelector(".openaiKeyPrivacy").textContent = t.privacy;
+  openAIKeyDialog.querySelector(".openaiKeyLabelText").textContent = t.label;
+  openAIKeyDialog.querySelector(".openaiKeyRememberText").textContent = t.remember;
+  openAIKeyDialog.querySelector(".openaiKeySave").textContent = t.save;
+  openAIKeyDialog.querySelector(".openaiKeyCancel").textContent = t.cancel;
+  const forgetButton = openAIKeyDialog.querySelector(".openaiKeyForget");
+  forgetButton.textContent = t.forget;
+  forgetButton.hidden = !extraKeyPresent[provider];
+  const getLink = openAIKeyDialog.querySelector(".openaiKeyGet");
+  getLink.textContent = t.getKey;
+  getLink.href = info.page;
+  openAIKeyDialog.querySelector("#openaiKeyRemember").checked = providerKeyRemembered(provider);
+  const input = openAIKeyDialog.querySelector("#openaiKeyInput");
+  input.value = "";
+  input.placeholder = info.placeholder;
+  setOpenAIKeyStatus(message, message ? "error" : "");
+  if (!openAIKeyDialog.open) {
+    openAIKeyDialog.showModal();
+  }
+  clientLog("provider_key_dialog", { provider, reason: message ? "missing" : "menu" });
+  input.focus();
+}
+
+// The API refused a search for want of a provider key (provider_key_required). Opens the dialog
+// of the first missing Google or Anthropic key and names every missing provider; a missing
+// OpenAI key alone goes to the OpenAI dialog, as before.
+function openMissingProviderKeyDialog(detail) {
+  const missing = Array.isArray(detail?.missing_providers) ? detail.missing_providers : [];
+  const oneOf = Array.isArray(detail?.embeddings_need_one_of) ? detail.embeddings_need_one_of : [];
+  const target = missing.find((provider) => EXTRA_KEY_PROVIDERS[provider])
+    || (oneOf.length ? "google" : "");
+  if (!target) {
+    if (missing.includes("openai")) {
+      openOpenAIKeyDialog({ reason: "openai_key_required" });
+    }
+    return;
+  }
+  const t = providerKeyTexts(target);
+  const names = missing.map((provider) => MODEL_PROVIDER_LABELS[provider] || provider).join(t.and);
+  const parts = [];
+  if (oneOf.length) {
+    parts.push(t.embeddings);
+  }
+  if (names) {
+    parts.push(t.missing(names));
+  }
+  clientLog("provider_key_missing", { missing_providers: missing, embeddings_need_one_of: oneOf });
+  openProviderKeyDialog(target, { message: parts.join(" ") });
+}
+
+async function submitProviderKey(provider) {
+  const info = EXTRA_KEY_PROVIDERS[provider];
+  const t = providerKeyTexts(provider);
+  const input = openAIKeyDialog.querySelector("#openaiKeyInput");
+  const key = input.value.trim();
+  if (!key) {
+    setOpenAIKeyStatus(t.empty, "error");
+    return;
+  }
+  if (!/^[A-Za-z0-9_-]{20,512}$/.test(key)) {
+    setOpenAIKeyStatus(t.malformed, "error");
+    return;
+  }
+  const saveButton = openAIKeyDialog.querySelector(".openaiKeySave");
+  const remember = openAIKeyDialog.querySelector("#openaiKeyRemember").checked;
+  saveButton.disabled = true;
+  setOpenAIKeyStatus(t.checking, "busy");
+  try {
+    const response = await window.fetch(appUrl(info.endpoint), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key, remember: Boolean(remember) }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const code = body?.detail?.error_code || "";
+      setOpenAIKeyStatus(code === "provider_key_refused" ? t.refused : (body?.detail?.error || t.refused), "error");
+      clientLog("provider_key_check", { provider, ok: false, code });
+      return;
+    }
+    input.value = "";
+    extraKeyPresent[provider] = true;
+    setProviderKeyRememberedFlag(provider, remember);
+    clientLog("provider_key_check", { provider, ok: true });
+    closeOpenAIKeyDialog();
+    setupTaskModelSettings();  // this provider's models now appear in Settings
+  } catch (error) {
+    setOpenAIKeyStatus(String(error?.message || error), "error");
+  } finally {
+    saveButton.disabled = false;
+  }
+}
+
+function forgetProviderKey(provider) {
+  extraKeyPresent[provider] = false;
+  setProviderKeyRememberedFlag(provider, false);
+  window.fetch(appUrl(`${EXTRA_KEY_PROVIDERS[provider].endpoint}/forget`), { method: "POST" })
+    .catch(() => {
+      // Offline: the cookie stays until it expires or the next forget.
+    })
+    .finally(() => setupTaskModelSettings());
+}
+
+function appendKeyMenuItem(menuIndex, id, title, text, onClick) {
+  const item = document.createElement("button");
+  item.id = id;
+  item.className = "appMenuNavItem";
+  item.type = "button";
+  const label = document.createElement("span");
+  const strong = document.createElement("strong");
+  strong.textContent = title;
+  const span = document.createElement("span");
+  span.textContent = text;
+  label.append(strong, span);
+  item.append(label);
+  item.addEventListener("click", onClick);
+  menuIndex.append(item);
+}
+
 function setupOpenAIKeyDialog() {
   if (!BYOK_REQUIRED || !openAIKeyDialog) {
     return;
   }
   openAIKeyDialog.querySelector("form").addEventListener("submit", (event) => {
     event.preventDefault();
-    submitOpenAIKey();
+    if (EXTRA_KEY_PROVIDERS[keyDialogProvider]) {
+      submitProviderKey(keyDialogProvider);
+    } else {
+      submitOpenAIKey();
+    }
   });
   openAIKeyDialog.querySelector(".openaiKeyCancel").addEventListener("click", () => closeOpenAIKeyDialog());
   openAIKeyDialog.addEventListener("cancel", () => { openAIKeyPendingAction = null; });
   openAIKeyDialog.querySelector(".openaiKeyForget").addEventListener("click", () => {
-    forgetOpenAIKey();
     openAIKeyDialog.querySelector(".openaiKeyForget").hidden = true;
+    if (EXTRA_KEY_PROVIDERS[keyDialogProvider]) {
+      const provider = keyDialogProvider;
+      forgetProviderKey(provider);
+      setOpenAIKeyStatus(providerKeyTexts(provider).forgotten, "ok");
+      clientLog("provider_key_forgotten", { provider });
+      return;
+    }
+    forgetOpenAIKey();
+    setupTaskModelSettings();  // the OpenAI models leave Settings
     setOpenAIKeyStatus(openAIKeyTexts().forgotten, "ok");
     clientLog("openai_key_forgotten", {});
   });
@@ -918,19 +1272,13 @@ function setupOpenAIKeyDialog() {
   const menuIndex = document.querySelector("#appMenuIndexScreen");
   if (menuIndex) {
     const t = openAIKeyTexts();
-    const item = document.createElement("button");
-    item.id = "appMenuOpenAIKeyButton";
-    item.className = "appMenuNavItem";
-    item.type = "button";
-    const label = document.createElement("span");
-    const strong = document.createElement("strong");
-    strong.textContent = t.menuTitle;
-    const text = document.createElement("span");
-    text.textContent = t.menuText;
-    label.append(strong, text);
-    item.append(label);
-    item.addEventListener("click", () => openOpenAIKeyDialog());
-    menuIndex.append(item);
+    appendKeyMenuItem(menuIndex, "appMenuOpenAIKeyButton", t.menuTitle, t.menuText, () => openOpenAIKeyDialog());
+    // The two optional keys of the search models (2026-12-15), in the same dialog.
+    Object.keys(EXTRA_KEY_PROVIDERS).forEach((provider) => {
+      const texts = providerKeyTexts(provider);
+      const id = `appMenu${EXTRA_KEY_PROVIDERS[provider].label}KeyButton`;
+      appendKeyMenuItem(menuIndex, id, texts.menuTitle, texts.menuText, () => openProviderKeyDialog(provider));
+    });
   }
 }
 
@@ -1504,6 +1852,11 @@ async function refreshApiVersionLines() {
 function openAppMenuScreen(screenName, triggerElement) {
   if (screenName === "about" || screenName === "settings") {
     refreshApiVersionLines();
+  }
+  if (screenName === "settings") {
+    // Redrawn on each visit: the page language, a key added or forgotten, or an API instance
+    // switched to another version can each change what the drop-downs offer.
+    setupTaskModelSettings();
   }
   setAppMenuScreen(screenName, {
     focus: true,

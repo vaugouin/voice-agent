@@ -7,6 +7,8 @@
     <!-- VOICE-AGENT-277: "1" on the bring-your-own-key demo, set by the / route. -->
     <meta name="byok-required" content="__BYOK_REQUIRED__" />
     <meta name="openai-key-present" content="__OPENAI_KEY_PRESENT__" />
+    <meta name="google-key-present" content="__GOOGLE_KEY_PRESENT__" />
+    <meta name="anthropic-key-present" content="__ANTHROPIC_KEY_PRESENT__" />
     <title>You talkin' to me?</title>
     <link rel="icon" type="image/png" sizes="1254x1254" href="./static/icons/voice-agent-1254x1254.png" />
     <link rel="apple-touch-icon" href="./static/icons/voice-agent-1254x1254.png" />
@@ -258,12 +260,14 @@
           </span>
           <div id="taskSpeedPicker" class="taskSpeedPicker"></div>
         </div>
-        <!-- Model per task (2026-11-17): one drop-down per API task, built by
-             setupTaskModelSettings() in app.js and kept in the t2s_task_model cookie. -->
+        <!-- Model per task (2026-11-17, providers 2026-12-15): one drop-down per API task plus the
+             embeddings, built by setupTaskModelSettings() in app.js from /tool/models (the API's
+             GET /models cut to the providers whose key is present) and kept in the
+             t2s_task_model cookie. The texts are rewritten by app.js in the page's language. -->
         <div class="menuSpeed" id="taskModelSetting">
           <span>
-            <strong>Model per task</strong>
-            <span>OpenAI model of each search step. API default leaves the choice to the server. Saved on this device.</span>
+            <strong id="taskModelTitle">Model per task</strong>
+            <span id="taskModelHint">Model of each search step, among the providers whose key is present. Saved on this device.</span>
           </span>
           <div id="taskModelPicker" class="taskSpeedPicker"></div>
         </div>
@@ -352,7 +356,9 @@
     </aside>
 
     <!-- VOICE-AGENT-277: the visitor's OpenAI key, bring-your-own-key demo only. Texts are
-         written by app.js in the page language (openAIKeyTexts()); this markup is the frame. -->
+         written by app.js in the page language (openAIKeyTexts()); this markup is the frame.
+         Since 2026-12-15 the same dialog also takes the optional Google and Anthropic keys
+         (providerKeyTexts()); app.js swaps the texts, the placeholder and the key page link. -->
     <dialog id="openaiKeyDialog" class="openaiKeyDialog" aria-labelledby="openaiKeyTitle">
       <form method="dialog" class="openaiKeyForm">
         <h2 id="openaiKeyTitle" class="openaiKeyTitle">Your OpenAI API key</h2>
