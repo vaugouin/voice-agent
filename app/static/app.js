@@ -940,6 +940,32 @@ function setOpenAIKeyStatus(text, kind = "") {
   }
 }
 
+// The rule above the tabs: the voice needs OpenAI; Google and Anthropic only open more search models.
+function keyRuleText() {
+  return settingsFrench()
+    ? "Une clé OpenAI est nécessaire : la voix passe par OpenAI. Les clés Google et Anthropic sont facultatives, pour les modèles Gemini et Claude de la recherche."
+    : "An OpenAI key is needed: the voice runs on OpenAI. Google and Anthropic keys are optional, for the Gemini and Claude search models.";
+}
+
+// The tabs of the key dialog follow the provider it shows, and tick the keys already stored.
+function updateKeyTabs() {
+  if (!openAIKeyDialog) {
+    return;
+  }
+  const rule = openAIKeyDialog.querySelector(".keyRule");
+  if (rule) {
+    rule.textContent = keyRuleText();
+  }
+  openAIKeyDialog.querySelectorAll(".keyTab").forEach((tab) => {
+    const provider = tab.dataset.provider;
+    tab.setAttribute("aria-selected", provider === keyDialogProvider ? "true" : "false");
+    const check = tab.querySelector(".keyTabCheck");
+    if (check) {
+      check.hidden = !(provider === "openai" ? hasOpenAIKey() : extraKeyPresent[provider]);
+    }
+  });
+}
+
 function openOpenAIKeyDialog({ retry = null, reason = "" } = {}) {
   if (!openAIKeyDialog) {
     return;
@@ -977,6 +1003,7 @@ function openOpenAIKeyDialog({ retry = null, reason = "" } = {}) {
   if (!openAIKeyDialog.open) {
     openAIKeyDialog.showModal();
   }
+  updateKeyTabs();
   clientLog("openai_key_dialog", { reason: reason || "needed" });
   input.focus();
 }
@@ -1139,6 +1166,7 @@ function openProviderKeyDialog(provider, { message = "" } = {}) {
   if (!openAIKeyDialog.open) {
     openAIKeyDialog.showModal();
   }
+  updateKeyTabs();
   clientLog("provider_key_dialog", { provider, reason: message ? "missing" : "menu" });
   input.focus();
 }
@@ -1204,6 +1232,7 @@ async function submitProviderKey(provider) {
     extraKeyPresent[provider] = true;
     setProviderKeyRememberedFlag(provider, remember);
     clientLog("provider_key_check", { provider, ok: true });
+    updateKeyTabs();
     closeOpenAIKeyDialog();
     setupTaskModelSettings();  // this provider's models now appear in Settings
   } catch (error) {
@@ -1252,6 +1281,23 @@ function setupOpenAIKeyDialog() {
     }
   });
   openAIKeyDialog.querySelector(".openaiKeyCancel").addEventListener("click", () => closeOpenAIKeyDialog());
+  // A tab shows the form of its provider; the pending action of an OpenAI request survives a
+  // look at another tab only until another key is saved.
+  openAIKeyDialog.querySelectorAll(".keyTab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const provider = tab.dataset.provider;
+      if (provider === keyDialogProvider) {
+        return;
+      }
+      if (EXTRA_KEY_PROVIDERS[provider]) {
+        const pending = openAIKeyPendingAction;
+        openProviderKeyDialog(provider);
+        openAIKeyPendingAction = pending;
+      } else {
+        openOpenAIKeyDialog();
+      }
+    });
+  });
   openAIKeyDialog.addEventListener("cancel", () => { openAIKeyPendingAction = null; });
   openAIKeyDialog.querySelector(".openaiKeyForget").addEventListener("click", () => {
     openAIKeyDialog.querySelector(".openaiKeyForget").hidden = true;
@@ -1259,26 +1305,25 @@ function setupOpenAIKeyDialog() {
       const provider = keyDialogProvider;
       forgetProviderKey(provider);
       setOpenAIKeyStatus(providerKeyTexts(provider).forgotten, "ok");
+      updateKeyTabs();
       clientLog("provider_key_forgotten", { provider });
       return;
     }
     forgetOpenAIKey();
     setupTaskModelSettings();  // the OpenAI models leave Settings
     setOpenAIKeyStatus(openAIKeyTexts().forgotten, "ok");
+    updateKeyTabs();
     clientLog("openai_key_forgotten", {});
   });
   // A menu entry to enter, change or forget the key, added only in BYOK mode (the owner
   // instance's menu is unchanged).
+  // One entry for the three keys (2026-12-15): the dialog opens on the OpenAI tab.
   const menuIndex = document.querySelector("#appMenuIndexScreen");
   if (menuIndex) {
-    const t = openAIKeyTexts();
-    appendKeyMenuItem(menuIndex, "appMenuOpenAIKeyButton", t.menuTitle, t.menuText, () => openOpenAIKeyDialog());
-    // The two optional keys of the search models (2026-12-15), in the same dialog.
-    Object.keys(EXTRA_KEY_PROVIDERS).forEach((provider) => {
-      const texts = providerKeyTexts(provider);
-      const id = `appMenu${EXTRA_KEY_PROVIDERS[provider].label}KeyButton`;
-      appendKeyMenuItem(menuIndex, id, texts.menuTitle, texts.menuText, () => openProviderKeyDialog(provider));
-    });
+    const fr = settingsFrench();
+    appendKeyMenuItem(menuIndex, "appMenuOpenAIKeyButton", fr ? "Clés API" : "API keys",
+      fr ? "OpenAI, Google, Anthropic : saisir, changer ou oublier vos clés." : "OpenAI, Google, Anthropic: enter, change or forget your keys.",
+      () => openOpenAIKeyDialog());
   }
 }
 
