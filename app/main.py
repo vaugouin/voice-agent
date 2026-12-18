@@ -4286,7 +4286,7 @@ async def search_model_plan(*, with_image: bool) -> tuple[dict[str, str], dict[s
 
 
 def missing_key_detail(upstream_status: int, upstream_body: Any) -> dict[str, Any] | None:
-    """The API's 401 for a missing provider key, as the page's error, or None for anything else.
+    """The API's 401 for a missing or expired provider key, as the page's error, or None otherwise.
 
     The API answers ``openai_key_required`` or ``provider_key_required`` with
     ``missing_providers``, and ``embeddings_need_one_of`` when only an Anthropic key came (Claude
@@ -4298,6 +4298,22 @@ def missing_key_detail(upstream_status: int, upstream_body: Any) -> dict[str, An
     if not isinstance(detail, dict):
         return None
     code = str(detail.get("error_code") or "")
+    if code in ("openai_key_expired", "provider_key_expired"):
+        # FASTAPI-TEXT2SQL-451: the key came but the provider says it has expired, and the API
+        # stopped at that first refusal. The page reopens that provider's key dialog saying so.
+        expired = [p for p in (detail.get("expired_providers") or []) if p in MODEL_PROVIDERS]
+        if code == "openai_key_expired" and not expired:
+            expired = ["openai"]
+        names = " and ".join(PROVIDER_LABELS[p] for p in expired) or "provider"
+        return {
+            "error_code": code,
+            "expired_providers": expired,
+            "missing_providers": [],
+            "key_pages": {p: PROVIDER_KEY_PAGES[p] for p in expired},
+            "error": f"Your {names} key has expired: replace it.",
+            "upstream_status": upstream_status,
+            "upstream_body": upstream_body,
+        }
     if code not in ("openai_key_required", "provider_key_required"):
         return None
     missing = [p for p in (detail.get("missing_providers") or []) if p in MODEL_PROVIDERS]
@@ -4354,7 +4370,10 @@ async def query_text2sql_data(payload: Text2SqlRequest) -> dict[str, Any]:
         # 401 in the demo, which makes the page open the key dialog of the missing provider; on
         # the owner instance a missing key is a deployment error, reported as the other upstream
         # failures are.
-        write_client_log("provider_key_missing", {"missing_providers": key_detail["missing_providers"]})
+        if key_detail.get("expired_providers"):
+            write_client_log("provider_key_expired", {"expired_providers": key_detail["expired_providers"]})
+        else:
+            write_client_log("provider_key_missing", {"missing_providers": key_detail["missing_providers"]})
         raise HTTPException(status_code=401 if BYOK_REQUIRED else 502, detail=key_detail)
 
     if response.status_code >= 400:

@@ -137,6 +137,13 @@ def pure_helpers(va) -> None:
           and detail["error"].startswith("Embeddings need an OpenAI or a Google key."),
           "missing key: providers named, key pages linked, embeddings explained")
     check(va.missing_key_detail(401, {"detail": "Invalid API key"}) is None, "another 401 is not a missing key")
+    detail = va.missing_key_detail(401, {"detail": {"error_code": "openai_key_expired", "expired_providers": ["openai"]}})
+    check(detail and detail["error_code"] == "openai_key_expired" and detail["expired_providers"] == ["openai"]
+          and detail["error"] == "Your OpenAI key has expired: replace it." and "openai" in detail["key_pages"],
+          "an expired OpenAI key: its own code, sentence and key page")
+    detail = va.missing_key_detail(401, {"detail": {"error_code": "provider_key_expired", "expired_providers": ["google"]}})
+    check(detail and detail["expired_providers"] == ["google"] and detail["missing_providers"] == [],
+          "an expired Google key: named, nothing reported missing")
 
 
 class FakeResponse:

@@ -592,6 +592,8 @@ if (BYOK_REQUIRED && typeof window.fetch === "function") {
           openOpenAIKeyDialog({ reason: code });
         } else if (code === "provider_key_required") {
           openMissingProviderKeyDialog(body.detail);
+        } else if (code === "openai_key_expired" || code === "provider_key_expired") {
+          openExpiredKeyDialog(body.detail);
         }
       } catch (_error) {
         // Not our JSON 401 (the htpasswd of the owner instance, say): leave it to the caller.
@@ -904,6 +906,7 @@ function openAIKeyTexts() {
     malformed: "Ce n'est pas la forme d'une clé OpenAI.",
     refused: "OpenAI refuse cette clé.",
     required: "Votre clé n'est plus acceptée : saisissez-la de nouveau.",
+    expired: "Votre clé OpenAI a expiré, remplacez-la.",
     missing: (models) => `Clé acceptée, mais ce compte n'a pas accès à : ${models}. La voix ou les réponses peuvent échouer.`,
     forgotten: "Clé oubliée sur cet appareil.",
     menuTitle: "Clé OpenAI",
@@ -923,6 +926,7 @@ function openAIKeyTexts() {
     malformed: "That is not the shape of an OpenAI key.",
     refused: "OpenAI refused this key.",
     required: "Your key is no longer accepted: enter it again.",
+    expired: "Your OpenAI key has expired: replace it.",
     missing: (models) => `Key accepted, but this account cannot use: ${models}. Voice or answers may fail.`,
     forgotten: "Key forgotten on this device.",
     menuTitle: "OpenAI key",
@@ -991,12 +995,12 @@ function openOpenAIKeyDialog({ retry = null, reason = "" } = {}) {
   openAIKeyDialog.querySelector("#openaiKeyRemember").checked = openAIKeyRemembered();
   const input = openAIKeyDialog.querySelector("#openaiKeyInput");
   input.value = "";
-  if (reason === "openai_key_refused" || reason === "openai_key_required") {
+  if (reason === "openai_key_refused" || reason === "openai_key_required" || reason === "openai_key_expired") {
     // Locally only: the server cookie is replaced by the next key saved. Deleting it here would
     // also delete a key saved while this refused request was still in flight.
     openAIKeyPresent = false;
     forgetButton.hidden = true;
-    setOpenAIKeyStatus(t.required, "error");
+    setOpenAIKeyStatus(reason === "openai_key_expired" ? t.expired : t.required, "error");
   } else {
     setOpenAIKeyStatus("");
   }
@@ -1082,6 +1086,7 @@ function providerKeyTexts(provider) {
     empty: `Collez votre clé ${name}.`,
     malformed: `Ce n'est pas la forme d'une clé ${name}.`,
     refused: `${name} refuse cette clé.`,
+    expired: `Votre clé ${name} a expiré, remplacez-la.`,
     forgotten: "Clé oubliée sur cet appareil.",
     menuTitle: `Clé ${name}`,
     menuText: `Facultative : les modèles ${family} pour la recherche.`,
@@ -1102,6 +1107,7 @@ function providerKeyTexts(provider) {
     empty: `Paste your ${name} key.`,
     malformed: `That is not the shape of a ${name} key.`,
     refused: `${name} refused this key.`,
+    expired: `Your ${name} key has expired: replace it.`,
     forgotten: "Key forgotten on this device.",
     menuTitle: `${name} key`,
     menuText: `Optional: the ${family} models for the search.`,
@@ -1196,6 +1202,22 @@ function openMissingProviderKeyDialog(detail) {
   }
   clientLog("provider_key_missing", { missing_providers: missing, embeddings_need_one_of: oneOf });
   openProviderKeyDialog(target, { message: parts.join(" ") });
+}
+
+// The provider refused the key of a search because it has expired (openai_key_expired or
+// provider_key_expired): the API stopped at that first refusal. Reopens that provider's dialog
+// with one sentence asking to replace the key.
+function openExpiredKeyDialog(detail) {
+  const expired = Array.isArray(detail?.expired_providers) && detail.expired_providers.length
+    ? detail.expired_providers
+    : (detail?.error_code === "openai_key_expired" ? ["openai"] : []);
+  clientLog("provider_key_expired", { expired_providers: expired });
+  const target = expired.find((provider) => EXTRA_KEY_PROVIDERS[provider]);
+  if (target) {
+    openProviderKeyDialog(target, { message: providerKeyTexts(target).expired });
+  } else if (expired.includes("openai")) {
+    openOpenAIKeyDialog({ reason: "openai_key_expired" });
+  }
 }
 
 async function submitProviderKey(provider) {
