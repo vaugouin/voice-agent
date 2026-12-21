@@ -11333,7 +11333,7 @@ function appendVideoRail(parent, videos) {
 // matching, no Nosferatu-style collisions). Observability only — not the grounding fix.
 function logRecoCardsShown(record) {
   const activeId = record?.ID_MOVIE || record?.ID_SERIE || null;
-  ["similar", "recommendations"].forEach((source) => {
+  ["similar", "recommendations", "like"].forEach((source) => {
     const ids = (Array.isArray(record?.[source]) ? record[source] : [])
       .filter((item) => item && typeof item === "object" && visualTitle(item))
       .map((item) => item.ID_MOVIE || item.ID_SERIE)
@@ -11456,6 +11456,9 @@ function appendTitleSheetRails(body, record, { castCredits, crewCredits, seasons
   appendMixedRail(body, record, "lists");
   appendVisualRail(body, "Similar", record.similar, { kind: "poster", collectionName: "similar" });
   appendVisualRail(body, "Recommended", record.recommendations, { kind: "poster", collectionName: "recommendations" });
+  // The movies sharing the most topics with this one (computed daily from the topics of both
+  // films, sequels of the same saga left out). Movies only: a series record has no `like`.
+  appendVisualRail(body, uiText("Same topics", "Mêmes thèmes"), record.like, { kind: "poster", collectionName: "like" });
   logRecoCardsShown(record);
   appendMixedVisualSections(body, record, { skip: TITLE_SHEET_PLACED_RAILS });
 }
@@ -17125,7 +17128,7 @@ const DETAIL_SHED_STEPS = [
   {
     label: "media+caps",
     drop: DETAIL_MEDIA_LISTS,
-    cap: { cast: 12, crew: 8, topics: 6, similar: 12, recommendations: 12, lists: 8, movements: 6, locations: 20 },
+    cap: { cast: 12, crew: 8, topics: 6, similar: 12, recommendations: 12, like: 12, lists: 8, movements: 6, locations: 20 },
   },
   // VOICE-AGENT-148: `similar` and `recommendations` are what the front has just drawn as
   // cards, so a model that cannot see them ends up denying what is on screen. They are also
@@ -17134,11 +17137,11 @@ const DETAIL_SHED_STEPS = [
   {
     label: "recos",
     drop: [...DETAIL_MEDIA_LISTS, "cast", "crew", "topics", "lists", "movements"],
-    cap: { similar: 8, recommendations: 8, locations: 12 },
+    cap: { similar: 8, recommendations: 8, like: 8, locations: 12 },
   },
   {
     label: "essentials",
-    drop: [...DETAIL_MEDIA_LISTS, "cast", "crew", "topics", "lists", "movements", "similar", "recommendations"],
+    drop: [...DETAIL_MEDIA_LISTS, "cast", "crew", "topics", "lists", "movements", "similar", "recommendations", "like"],
     // VOICE-AGENT-227: capped, never dropped. Narrative rows come first, so the cap keeps
     // where the story is set and the first filming places.
     cap: { locations: 8 },

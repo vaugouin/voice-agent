@@ -1,18 +1,18 @@
 {
   "files": {
     "SOUL.md": "5adce73cbc88ed7af0ce9881c75daaec5950684bc3088499aeb846757c061512",
-    "souls/_core.md": "7ca162daf96260ec8103a457d9ced8c78d2782a2deeb94f2512c053123d848cd"
+    "souls/_core.md": "8f6ef58b4bfe2f19da01f1862b0681e5bb3e5ae8c3a68361d8dd53486427f627"
   },
   "instructions": {
-    "voice/focus=False": "6b1a6269b4d120dd51c7bc967467520a4b471cc390f8e717c34efe210fcdf495",
-    "voice/focus=True": "279bf8158a28bfac9691a72c93a5d54e4ffbb10ac12163f72b59d37675028e70",
-    "text/en/image=False": "790f6519964ccdd9e026919227dc02c5ec67a5f4c0763dac818973d2f7c6ffe8",
-    "text/en/image=True": "532585e69dfe63f2e16b8e347f5ab8c86de9b0d480c7ee9d9b274c16f9616a9e",
-    "brief/en/image=False": "ec173cbc267834c4e965e70648133f68c776e6545234d4f92a1a187f9c38d779",
-    "deep/en/image=False": "7c737d038abe209f9bfd8c7a56009fa33349c242acccd41fd62bb0766dda4fbe",
-    "text/fr/image=False": "790f6519964ccdd9e026919227dc02c5ec67a5f4c0763dac818973d2f7c6ffe8",
-    "text/fr/image=True": "532585e69dfe63f2e16b8e347f5ab8c86de9b0d480c7ee9d9b274c16f9616a9e",
-    "brief/fr/image=False": "b0f64510954e0c3a009617941f75fca8c64f2a6e7beeb3f1a9933c3db70b2a17",
-    "deep/fr/image=False": "973cafd527d4b3650f8e9209e07e3bc7251d5891b460c195546e39bab3518913"
+    "voice/focus=False": "457c4e09b5304094f2da09a144b61c1c406dba1245e2e99e350bfc77cc905255",
+    "voice/focus=True": "55171f78f92db7ae7f9099b969c901587b580bfc3215cfb801103e90d3c9af69",
+    "text/en/image=False": "db35dc28d2d57d0d89191075dfbf0fcd20fef1e3a8d78467528cd170ae4eb718",
+    "text/en/image=True": "af9b392ff4c04a658dea885757bcd8d6caacc91aa508744d4f7e700407e64ed1",
+    "brief/en/image=False": "f1dc17747c35c8f2637698bff00581e9597892ef49c196228a65f5a1894b01a7",
+    "deep/en/image=False": "2b56254bb7b3ce237012bb0f7638216683586af3b74541f0dfff15accf52e9d7",
+    "text/fr/image=False": "db35dc28d2d57d0d89191075dfbf0fcd20fef1e3a8d78467528cd170ae4eb718",
+    "text/fr/image=True": "af9b392ff4c04a658dea885757bcd8d6caacc91aa508744d4f7e700407e64ed1",
+    "brief/fr/image=False": "791c58feda7997fb38142c28a1e3e1875887b87a72486184205128a270154aa0",
+    "deep/fr/image=False": "e7eca1e5065dfbf630e95737f7673caa90278e96a7cb870fec669d02551d5f57"
   }
 }
