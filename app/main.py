@@ -1467,7 +1467,10 @@ DETAIL_TOOL_BY_NAME = {
 def text2sql_headers() -> dict[str, str]:
     api_key_name = os.getenv("TEXT2SQL_API_KEY_NAME", "X-API-Key")
     api_key_value = os.getenv("TEXT2SQL_API_KEY_VALUE")
-    headers = {"Content-Type": "application/json"}
+    # The API writes this label on the cache rows it stores (REQUEST_SOURCE,
+    # FASTAPI-TEXT2SQL-454): it tells the owner's questions from the demo's. It grants nothing.
+    headers = {"Content-Type": "application/json",
+               "X-T2S-Client": "voice-agent-demo" if BYOK_REQUIRED else "voice-agent"}
     if api_key_value:
         headers[api_key_name] = api_key_value
     # FASTAPI-TEXT2SQL-409: the API pays its OpenAI calls with the key of the request.
