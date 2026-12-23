@@ -14,7 +14,7 @@
   Only the prose below is injected: this comment, the front matter and the markdown headings
   are stripped, and inner whitespace is collapsed, at load time. Front matter keys: `name` (a
   label for logs and the /souls listing), `brevity` (`concise` or `expansive` — it drives the
-  per-surface length delta), `voice` (the Realtime voice this character speaks with) and
+  per-surface length delta), `voice` (the GPT Live voice this character speaks with, since 2.0.6; a Live-only voice such as `gleam` cannot be spoken by text-to-speech or the Realtime API) and
   `intro` (VOICE-AGENT-215: the one line the Settings picker plays when this persona is
   chosen, recorded to `app/static/souls/<slug>.mp3` by `tools/generate-soul-intros.py`;
   re-run the script after changing it, the app never synthesizes it live).
@@ -36,7 +36,7 @@
 ---
 name: Cinema companion (default)
 brevity: concise
-voice: shimmer
+voice: gleam
 intro: Hi, I'm your cinema companion. Ask me about any movie or series, and let's explore it together.
 ---
 

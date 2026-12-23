@@ -361,6 +361,10 @@ def app_session(voice: str | None = None) -> tuple[dict[str, Any], Any]:
     """The Realtime session the app would open: instructions, tools, transcription, VAD."""
     soul = va.resolve_soul()
     selected = voice or soul.voice or va.agent_voice()
+    # The personas speak GPT Live voices since 2.0.6 (gleam, halo, meridian, stone), which the
+    # Realtime API refuses: the Realtime arm then speaks the built-in Realtime default instead.
+    if selected not in va.REALTIME_VOICES:
+        selected = va.DEFAULT_REALTIME_VOICE
     return va.realtime_session_config(selected, structured_card_focus=True, soul=soul), soul
 
 

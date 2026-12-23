@@ -33,6 +33,10 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "app" / "static" / "souls"
 MODEL = "gpt-4o-mini-tts"
+TTS_VOICES = {
+    "alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse",
+    "marin", "cedar",
+}
 
 
 def front_matter(path: Path) -> dict[str, str]:
@@ -74,6 +78,11 @@ def main() -> int:
         target = OUT_DIR / f"{slug}.mp3"
         if not intro or not voice:
             print(f"{slug}: no intro or no voice in {path.name}, skipped")
+            continue
+        # Since 2.0.6 the personas speak GPT Live voices, which the text-to-speech endpoint
+        # does not offer: the intro of such a persona has to be recorded from a Live session.
+        if voice not in TTS_VOICES:
+            print(f"{slug}: {voice} is a GPT Live voice, text-to-speech cannot speak it, skipped")
             continue
         if target.exists() and not force:
             print(f"{slug}: {target.name} exists, skipped (--force to re-record)")
