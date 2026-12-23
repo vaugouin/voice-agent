@@ -2438,8 +2438,7 @@ button.detailVisualCard:hover {
   }
 }
 
-/* A compact conversation dock keeps audio and picture actions visible beside the
-   composer on a phone. Results remain in the same panel, below the dock. */
+/* Keep the phone controls in the familiar version 1 order and position. */
 @media (max-width: 640px) {
   .panel {
     border-radius: 22px;
@@ -2447,20 +2446,21 @@ button.detailVisualCard:hover {
 
   .controls {
     display: grid;
-    grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 12px 8px;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 12px 6px;
     justify-items: center;
+    width: 100%;
   }
 
-  #appMenuButton { grid-area: 1 / 1 / 2 / 4; }
-  #historyBackButton { grid-area: 1 / 4 / 2 / 7; }
-  #historyForwardButton { grid-area: 1 / 7 / 2 / 10; }
-  #newConversationButton { grid-area: 1 / 10 / 2 / 13; }
-  .speakerButtonSlot { grid-area: 2 / 1 / 3 / 5; }
-  .microphoneButtonSlot { grid-area: 2 / 5 / 3 / 9; }
-  .lookButtonSlot { grid-area: 2 / 9 / 3 / 13; }
+  #appMenuButton { grid-area: 1 / 1; }
+  .speakerButtonSlot { grid-area: 1 / 2; }
+  .microphoneButtonSlot { grid-area: 1 / 3; }
+  .lookButtonSlot { grid-area: 1 / 4; }
+  #historyBackButton { grid-area: 1 / 5; }
+  #historyForwardButton { grid-area: 1 / 6; }
+  #newConversationButton { grid-area: 3 / 6; }
   .questionComposer {
-    grid-area: 3 / 1 / 4 / -1;
+    grid-area: 2 / 1 / 3 / -1;
     width: 100%;
     min-width: 0;
   }
@@ -2471,7 +2471,11 @@ button.detailVisualCard:hover {
   }
 
   .appHeader {
-    text-align: center;
+    text-align: left;
+  }
+
+  .status {
+    justify-content: flex-start;
   }
 }
 

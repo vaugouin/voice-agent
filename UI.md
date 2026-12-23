@@ -87,7 +87,7 @@ The control row is `.controls`. It contains, in order:
 - Submit question button.
 - New conversation button.
 
-The row uses a centered flex layout on wide screens. On phones it forms a compact three-row dock: menu/history/new controls, mouth/ear/Look controls, then the full-width text composer. Results stay below the dock.
+The row uses a centered flex layout on wide screens. On phones the six familiar controls share one row in this order: menu, mouth, ear, Look, Back, Forward. The text composer is full width below them, while the title and status align left. New conversation appears on a separate row during a session so it does not move the six controls. Results stay below the dock.
 
 ### The three glyph controls: one size, one centring rule (VOICE-AGENT-182)
 
