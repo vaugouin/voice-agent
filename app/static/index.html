@@ -271,6 +271,16 @@
           </span>
           <div id="taskModelPicker" class="taskSpeedPicker"></div>
         </div>
+        <!-- Card pointing (2026-12-23): off by default. On GPT Live every focus_result_card call
+             is a full round of the delegated backend; setupCardFocusSetting() in app.js keeps the
+             choice in localStorage and sends it as ?structured_card_focus= to /session. -->
+        <div class="menuSpeed" id="cardFocusSetting">
+          <span>
+            <strong>Exact card pointing</strong>
+            <span>On: the agent marks each card it talks about, one by one. Each mark is an extra step of the search model (about 14,000 tokens, billed to the OpenAI key) and adds a second or two before the answer. Off: the card lights up when its title is heard in the answer, at no cost. Takes effect on the next conversation. Saved on this device.</span>
+          </span>
+          <label class="cardFocusToggle" style="display: flex; align-items: center; gap: 8px; color: var(--text-primary); font-size: 0.92rem;"><input id="cardFocusToggle" type="checkbox" /> Point at each card</label>
+        </div>
         <!-- The API instance (colour) and version that answer this app, read-only: the server
              decides (runtime/text2sql-url), there is nothing to choose. Filled by
              refreshApiVersionLines() in app.js from /tool/health. -->

@@ -5908,6 +5908,9 @@ HARNESS_LOG_EVENTS = frozenset({
     # by index (vs the title/year fallback) — the exact blind spot that made the same-title
     # disambiguation highlight impossible to diagnose from a log.
     "structured_card_focus",
+    # 2026-12-23: the Settings toggle for card pointing, off by default (each pointer is a paid
+    # backend round on GPT Live); without it a log cannot say why a session had no card marks.
+    "card_focus_setting",
     "structured_card_focus_session",
     # VOICE-AGENT-120: the same-title disambiguation highlight is driven client-side on the
     # audio-transcript timeline (no tool call), so this is the only trace that it fired — one

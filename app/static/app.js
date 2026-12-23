@@ -722,29 +722,12 @@ const MODEL_PROVIDER_ORDER = ["openai", "google", "anthropic"];
 const MODEL_PROVIDER_LABELS = { openai: "OpenAI", google: "Google", anthropic: "Anthropic" };
 const MODEL_NAME_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 
-function settingsFrench() {
-  return activeUiLanguage === "fr" || /^fr\b/i.test(navigator.language || "");
-}
+// Settings, the menu and the key dialogs are in English only (Philippe, 2026-12-23): they used
+// to switch to French on a French browser or after a French question, which left the menu half
+// English (persona, speed) and half French (models, keys).
 
 function taskModelTexts() {
-  return settingsFrench() ? {
-    title: "Modèle par tâche",
-    hint: "Le modèle de chaque étape de la recherche, parmi les fournisseurs dont la clé est présente. La voix reste sur OpenAI. Enregistré sur cet appareil.",
-    tasks: {
-      entity_extraction: "Extraction des entités",
-      text2sql: "Texte vers SQL",
-      complex: "Identification des entités",
-      result_entity: "Classement de l'entité réponse",
-      vision: "Reconnaissance d'image",
-      embeddings: "Embeddings (recherche sémantique)",
-    },
-    defaultMark: "par défaut",
-    unavailable: "La liste des modèles n'est pas disponible sur cette instance de l'API : la recherche utilise ses modèles par défaut.",
-    fallback: (stored, provider, model) => `${stored} demande une clé ${provider} : ${model} est utilisé à la place.`,
-    fallbackUnknown: (stored, model) => `${stored} n'est plus proposé : ${model} est utilisé à la place.`,
-    embeddingsBlocked: "Les embeddings demandent une clé OpenAI ou Google.",
-    getKey: (provider) => `Obtenir une clé ${provider}`,
-  } : {
+  return {
     title: "Model per task",
     hint: "Model of each search step, among the providers whose key is present. The voice stays on OpenAI. Saved on this device.",
     tasks: {
@@ -909,28 +892,7 @@ function requireOpenAIKey(retry) {
 }
 
 function openAIKeyTexts() {
-  const fr = activeUiLanguage === "fr" || /^fr\b/i.test(navigator.language || "");
-  return fr ? {
-    title: "Votre clé API OpenAI",
-    intro: "Cette démo fonctionne avec votre propre compte OpenAI : chaque question est facturée sur votre clé (voix, recherche, images). Les exemples affichés à l'accueil sont gratuits.",
-    privacy: "Votre navigateur garde la clé dans un cookie qu'aucun script de la page ne peut lire. Elle n'est envoyée qu'au serveur de ce site, qui la transmet à OpenAI et à l'API de la base de films pour vos seules requêtes ; elle n'y est ni journalisée ni enregistrée. Les réponses alimentent un cache partagé.",
-    label: "Clé API OpenAI",
-    remember: "Retenir sur cet appareil",
-    save: "Utiliser cette clé",
-    cancel: "Annuler",
-    forget: "Oublier ma clé",
-    getKey: "Obtenir une clé",
-    checking: "Vérification de la clé auprès d'OpenAI…",
-    empty: "Collez une clé qui commence par sk-.",
-    malformed: "Ce n'est pas la forme d'une clé OpenAI.",
-    refused: "OpenAI refuse cette clé.",
-    required: "Votre clé n'est plus acceptée : saisissez-la de nouveau.",
-    expired: "Votre clé OpenAI a expiré, remplacez-la.",
-    missing: (models) => `Clé acceptée, mais ce compte n'a pas accès à : ${models}. La voix ou les réponses peuvent échouer.`,
-    forgotten: "Clé oubliée sur cet appareil.",
-    menuTitle: "Clé OpenAI",
-    menuText: "Saisir, changer ou oublier votre clé.",
-  } : {
+  return {
     title: "Your OpenAI API key",
     intro: "This demo runs on your own OpenAI account: each question is billed to your key (voice, search, pictures). The examples on the home screen are free.",
     privacy: "Your browser keeps the key in a cookie that no script of the page can read. It is sent only to this site's server, which passes it to OpenAI and to the movie database API for your own requests; it is never logged or stored there. Answers go into a shared cache.",
@@ -965,9 +927,7 @@ function setOpenAIKeyStatus(text, kind = "") {
 
 // The rule above the tabs: the voice needs OpenAI; Google and Anthropic only open more search models.
 function keyRuleText() {
-  return settingsFrench()
-    ? "Une clé OpenAI est nécessaire : la voix passe par OpenAI. Les clés Google et Anthropic sont facultatives, pour les modèles Gemini et Claude de la recherche."
-    : "An OpenAI key is needed: the voice runs on OpenAI. Google and Anthropic keys are optional, for the Gemini and Claude search models.";
+  return "An OpenAI key is needed: the voice runs on OpenAI. Google and Anthropic keys are optional, for the Gemini and Claude search models.";
 }
 
 // The tabs of the key dialog follow the provider it shows, and tick the keys already stored.
@@ -1091,28 +1051,7 @@ async function submitOpenAIKey() {
 function providerKeyTexts(provider) {
   const name = EXTRA_KEY_PROVIDERS[provider]?.label || provider;
   const family = provider === "google" ? "Gemini" : "Claude";
-  return settingsFrench() ? {
-    title: `Votre clé API ${name}`,
-    intro: `Facultative. Avec une clé ${name}, les Réglages proposent aussi les modèles ${family} pour les étapes de la recherche ; la voix reste sur OpenAI. Chaque recherche qui les emploie est facturée sur cette clé.`,
-    privacy: `Votre navigateur garde la clé dans un cookie qu'aucun script de la page ne peut lire. Elle n'est envoyée qu'au serveur de ce site, qui la transmet à l'API de la base de films pour vos seules recherches ; elle n'y est ni journalisée ni enregistrée.`,
-    label: `Clé API ${name}`,
-    remember: "Retenir sur cet appareil",
-    save: "Utiliser cette clé",
-    cancel: "Annuler",
-    forget: "Oublier ma clé",
-    getKey: "Obtenir une clé",
-    checking: `Vérification de la clé auprès de ${name}…`,
-    empty: `Collez votre clé ${name}.`,
-    malformed: `Ce n'est pas la forme d'une clé ${name}.`,
-    refused: `${name} refuse cette clé.`,
-    expired: `Votre clé ${name} a expiré, remplacez-la.`,
-    forgotten: "Clé oubliée sur cet appareil.",
-    menuTitle: `Clé ${name}`,
-    menuText: `Facultative : les modèles ${family} pour la recherche.`,
-    missing: (names) => `Cette recherche demande une clé ${names}. Saisissez-la, ou choisissez un autre modèle dans les Réglages.`,
-    embeddings: "Les embeddings demandent une clé OpenAI ou Google.",
-    and: " et ",
-  } : {
+  return {
     title: `Your ${name} API key`,
     intro: `Optional. With a ${name} key, Settings also offers the ${family} models for the search steps; the voice stays on OpenAI. Each search that uses them is billed to this key.`,
     privacy: `Your browser keeps the key in a cookie that no script of the page can read. It is sent only to this site's server, which passes it to the movie database API for your own searches; it is never logged or stored there.`,
@@ -1361,9 +1300,8 @@ function setupOpenAIKeyDialog() {
   // One entry for the three keys (2026-12-15): the dialog opens on the OpenAI tab.
   const menuIndex = document.querySelector("#appMenuIndexScreen");
   if (menuIndex) {
-    const fr = settingsFrench();
-    appendKeyMenuItem(menuIndex, "appMenuOpenAIKeyButton", fr ? "Clés API" : "API keys",
-      fr ? "OpenAI, Google, Anthropic : saisir, changer ou oublier vos clés." : "OpenAI, Google, Anthropic: enter, change or forget your keys.",
+    appendKeyMenuItem(menuIndex, "appMenuOpenAIKeyButton", "API keys",
+      "OpenAI, Google, Anthropic: enter, change or forget your keys.",
       () => openOpenAIKeyDialog());
   }
 }
@@ -1662,10 +1600,46 @@ function parseUrlBooleanFlag(value) {
   return null;
 }
 
+// Card pointing (focus_result_card) is off unless the visitor turns it on in Settings (or the URL
+// asks for it). On GPT Live each call is a full round of the delegated backend: in the replay
+// of 2026-12-23, 26 card marks cost one round of 13,000 to 15,000 input tokens each and added
+// seconds before the answer. Off, the highlight follows the titles heard in the answer
+// (syncSpokenCardHighlightFromTranscriptDelta), which costs nothing.
+const CARD_FOCUS_STORAGE_KEY = "t2s_card_focus";
+
+function storedCardFocusChoice() {
+  try {
+    return window.localStorage.getItem(CARD_FOCUS_STORAGE_KEY) === "1";
+  } catch (_error) {
+    return false;
+  }
+}
+
 function structuredCardFocusPreference() {
   const params = new URLSearchParams(window.location.search);
   const value = params.get("structuredCardFocus") ?? params.get("structured_card_focus");
-  return parseUrlBooleanFlag(value);
+  const fromUrl = parseUrlBooleanFlag(value);
+  return fromUrl === null ? storedCardFocusChoice() : fromUrl;
+}
+
+function setupCardFocusSetting() {
+  const toggle = document.querySelector("#cardFocusToggle");
+  if (!toggle) {
+    return;
+  }
+  toggle.checked = structuredCardFocusPreference();
+  toggle.addEventListener("change", () => {
+    try {
+      if (toggle.checked) {
+        window.localStorage.setItem(CARD_FOCUS_STORAGE_KEY, "1");
+      } else {
+        window.localStorage.removeItem(CARD_FOCUS_STORAGE_KEY);
+      }
+    } catch (_error) {
+      // Private mode without storage: the choice lasts for this page only.
+    }
+    clientLog("card_focus_setting", { enabled: toggle.checked });
+  });
 }
 
 function structuredCardFocusRequested() {
@@ -13768,8 +13742,21 @@ function showNextSubtitle() {
   subtitleTimer = window.setTimeout(showNextSubtitle, duration);
 }
 
+// Subtitles are plain text. The typed path shows the delegated backend's written answer, which
+// may carry Markdown ("Try *Whistle* next", seen on pv7 2026-12-23): emphasis, code ticks,
+// headings, bullets and links are reduced to their words. An underscore is only removed when it
+// wraps a word, so a title with an underscore inside it keeps it.
+function stripSubtitleMarkdown(text) {
+  return String(text || "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[*`]+/g, "")
+    .replace(/(^|[\s(])_{1,2}([^_\s][^_]*?)_{1,2}(?=[\s).,;:!?]|$)/g, "$1$2")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*[-+]\s+/gm, "");
+}
+
 function showSubtitleText(text) {
-  subtitleQueue = splitSubtitleText(sanitizeAssistantFeedbackText(text));
+  subtitleQueue = splitSubtitleText(sanitizeAssistantFeedbackText(stripSubtitleMarkdown(text)));
   showNextSubtitle();
 }
 
@@ -13777,7 +13764,7 @@ function showLiveSubtitleText(text) {
   if (!subtitleOverlay) return;
   // Live sends append-only fragments while it is speaking. Requeueing the full
   // accumulated transcript on every fragment restarts at the first caption.
-  const chunks = splitSubtitleText(sanitizeAssistantFeedbackText(text));
+  const chunks = splitSubtitleText(sanitizeAssistantFeedbackText(stripSubtitleMarkdown(text)));
   const latest = chunks[chunks.length - 1];
   if (!latest) return;
   if (subtitleTimer) clearTimeout(subtitleTimer);
@@ -20287,6 +20274,7 @@ setupOpenAIKeyDialog();  // VOICE-AGENT-277, BYOK mode only
 migrateStoredOpenAIKey();  // 1.19.0: a key left in browser storage moves into the cookie
 setupTaskSpeedSettings();
 setupTaskModelSettings();
+setupCardFocusSetting();
 
 stopButton.addEventListener("click", () => {
   closeAppMenu();
