@@ -17,6 +17,7 @@ The app has one persistent shell, one control row, one status row, one hidden au
 - `lookCaptureGeneration`: invalidates an in-flight decode or deposit when the user cancels, retakes, or starts a new conversation.
 - `lookCameraAvailable`: false when `enumerateDevices()` reports no `videoinput`, which removes the camera entry from the source menu. It fails open: a browser that will not answer keeps the entry.
 - `pendingRealtimeTextTurns`: typed turns submitted while the Live data channel is opening; they are sent when the session is ready.
+- `liveInputTranscript` / `liveOutputTranscript`, their media-time start/end values, fragment counts and quiet timers: group Live transcript deltas into retained user and assistant turns while subtitles update immediately.
 - `resultsPanel.hidden`: determines whether result/detail content is visible and whether compact results mode is active.
 - `launchSplashHasRun`: true after the cold-load splash sequence starts; prevents the splash from replaying on New conversation or later showcase renders.
 - `launchSplashActive`: true while the splash overlay is visible or in its handoff sequence.
@@ -40,7 +41,7 @@ The app has one persistent shell, one control row, one status row, one hidden au
 - `spokenSubtitlesActive`: true when the current Realtime session returned `X-Spoken-Subtitles: 1`, enabling assistant voice-mode subtitles in the bottom overlay.
 - `userTranscriptSubtitlesActive`: true when the current Realtime session returned `X-User-Transcript-Subtitles: 1`, enabling user voice-mode transcripts in the top lane.
 - `realtimeSpokenSubtitleBuffer`, `realtimeSpokenSubtitleChunks`, `realtimeSpokenSubtitleIndex`, `realtimeSpokenSubtitlePlaying`, `realtimeSpokenSubtitleStartedAt`, `realtimeSpokenSubtitleFinal`, `realtimeSpokenSubtitleAudioStopped`, `realtimeSpokenSubtitleLastText`, and `realtimeSpokenSubtitleSawDelta`: track and audio-pace the assistant transcript text used for the bottom subtitle overlay during Realtime voice output.
-- `activeResponseId`, `activeAudioResponseId`, `toolCallsInFlight`, and `awaitingToolResponse`: drive microphone muting and status transitions during Realtime responses and tool work. `pendingToolResponseRequest` and `toolResponseWatchdogTimer` (VOICE-AGENT-094) keep a tool output from wedging the turn: the former defers the post-tool `response.create` until an active response ends; the latter is a timeout that breaks a stuck `awaitingToolResponse` so the mic can never stay muted indefinitely.
+- `activeResponseId`, `activeAudioResponseId`, `toolCallsInFlight`, and `awaitingToolResponse`: legacy response and tool-work gates. The old tool-response watchdog is disabled for a ready Live session; its retry could start a duplicate delegated task. Live keeps microphone input available during tool work.
 
 ## Static Shell
 
@@ -336,7 +337,7 @@ The session stays up and the agent speaks the answer. The order matters and is t
 3. The search runs **in the browser**, not by the model: `/tool/text2sql` with the `image_ref`. `image_ref` is never in a Realtime tool schema, so the model cannot ask for a second reading of a photo that has already been read.
 4. Status runs `Reading the photo` → `Responding` (on `response.created`) → `Connected` (on `response.done`). The mic mutes for the duration as for any tool call, the results panel clears off the previous grid before the answer lands (VOICE-AGENT-146), and a holding line covers the wait after ~900ms if nothing else is speaking.
 5. The result renders on screen through the same `renderText2SqlResult()` path as every other search.
-6. The **structured result** is then injected into the conversation as a bracketed `[Photo turn: …]` user message, and a response is asked for afterwards, through the same deferring helper a tool output uses, with the tool-response watchdog armed behind it. No image ever travels on the data channel; the block is fitted to the channel budget first, and when it does not fit the evidence is shed by degree (candidate reasons, then hint heads, then the candidate list, then the winner alone) so the clues never disappear entirely. Measured: a nominal turn is ~1.5 KB and is sent whole.
+6. The **structured result** is then injected into the conversation as a bracketed `[Photo turn: …]` user message, and a response is asked for afterwards through the same helper a tool output uses. The old Realtime tool-response watchdog is disabled in Live sessions because it could launch duplicate work. No image ever travels on the data channel; the block is fitted to the channel budget first, and when it does not fit the evidence is shed by degree (candidate reasons, then hint heads, then the candidate list, then the winner alone) so the clues never disappear entirely. Measured: a nominal turn is ~1.5 KB and is sent whole.
 7. `look_voice_turn` records the search time, the vision verdict (candidate count, dominance, cache hit), whether the injection reached the channel, and how far the evidence had to be shed (`evidence_steps`, expected to be 0). `look_voice_turn_error` covers a search that failed, a channel that closed while the photo was being read, and a send that threw.
 
 #### A second question about the same photo, during a session
@@ -1052,7 +1053,7 @@ Default state:
 Input:
 
 - `showSubtitleText(text)` removes explicit backend/database ID mentions, then normalizes and splits text into chunks.
-- `session.output_transcript.delta` appends text to `liveOutputTranscript`. When `liveTypedTurnPending`, audio output is off, or assistant subtitles are enabled, each update calls `showSubtitleText(liveOutputTranscript)` directly.
+- `session.output_transcript.delta` appends text to `liveOutputTranscript`. When `liveTypedTurnPending`, audio output is off, or assistant subtitles are enabled, each update calls `showSubtitleText(liveOutputTranscript)` directly. A gap of more than 2.5 seconds between consecutive media-time fragments flushes the previous assistant turn; 2.8 seconds without another delta flushes the last one to retained context and `assistant_transcript`.
 - A completed backend text response can also call `showSubtitleText(answer)` for a typed turn or when audio output is off.
 - The cleanup targets phrases such as IMDb IDs, Wikidata IDs, TMDb IDs, TVDB IDs, `ID_*` fields, and entity/database ID labels. Entity cards and detail links carry those identifiers internally, so subtitles use names and titles, with visible years/subtitles when duplicate titles need disambiguation.
 - Inline numbered items such as `4. The Barefoot Contessa (1954)` are promoted to structural subtitle blocks before chunking.
@@ -1125,7 +1126,7 @@ Input:
 
 - Each `session.input_transcript.delta` appends to `liveInputTranscript`, updates `lastUserTranscript`, and calls `showUserSubtitleText(liveInputTranscript)`.
 - The lane appears only when `userTranscriptSubtitlesEnabled()` is true. It normalizes whitespace but otherwise shows the accumulated transcript.
-- After 900ms without another delta, the browser saves the complete transcript to retained context and clears the accumulation buffer.
+- A gap of more than 2.5 seconds between consecutive media-time fragments flushes the previous user turn. A 2.8-second quiet timer flushes the last turn. A new caller fragment also closes a pending assistant utterance. The grouped `user_transcript` log includes `start_ms`, `end_ms` and fragment count; these are also retained as one conversation turn. Closing the connection flushes both input and output buffers.
 
 Duration rule:
 

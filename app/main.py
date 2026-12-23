@@ -3489,6 +3489,10 @@ def live_session_config(
     return {
         "model": os.getenv("OPENAI_LIVE_MODEL", DEFAULT_LIVE_MODEL).strip() or DEFAULT_LIVE_MODEL,
         "instructions": live_instructions,
+        # Live owns reply timing. The legacy REALTIME_VAD_EAGERNESS setting is not
+        # part of this protocol; keep the documented Live default explicit so the
+        # session.started diagnostic reports the choice made for this session.
+        "speech_eagerness": "medium",
         "audio": {"output": {"voice": backend["audio"]["output"]["voice"]}},
         "delegation": {
             "type": "responses",
@@ -5779,8 +5783,8 @@ async def get_health() -> dict[str, Any]:
 # Only events relevant to harness engineering are persisted to client.log: tool
 # calls (+ their diagnostic), spoken/typed queries, and their outcomes. All UI and
 # transport telemetry (focus, visibility, WebRTC/ICE, keepalive, mic, wake-lock,
-# audio elements, reconnect, …) is dropped so the log stays harvestable. The browser
-# still posts those events to /client-log; they are filtered here at write time.
+# audio elements, reconnect, …) is dropped so the log stays harvestable. The Live
+# browser path posts only selected lifecycle events, never every transcript delta.
 HARNESS_LOG_EVENTS = frozenset({
     # VOICE-AGENT-280: which API instance the following turns reach.
     "text2sql_url_changed",
@@ -5788,6 +5792,19 @@ HARNESS_LOG_EVENTS = frozenset({
     "tool_call_success",
     "tool_call_error",
     "user_transcript",
+    # GPT Live milestones are deliberately sparse: enough to correlate transcript
+    # grouping, delegated work, failures and costs without one HTTP POST per delta.
+    "live_session_started",
+    "live_session_closed",
+    "live_delegation_created",
+    "live_backend_completed",
+    "live_backend_failed",
+    "live_error",
+    "live_text_sent",
+    "live_text_error",
+    "live_text_start_error",
+    "live_voice_start_error",
+    "live_microphone_error",
     # VOICE-AGENT-167: a transcript refused before it became a user turn, because it was the
     # transcriber echoing its own bias prompt on silence. Whitelisted deliberately: a guard
     # whose firing is invisible cannot be told apart from a guard that never fires, and this

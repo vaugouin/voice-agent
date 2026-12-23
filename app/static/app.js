@@ -54,8 +54,14 @@ let liveInputTranscript = "";
 let liveOutputTranscript = "";
 let liveInputTranscriptTimer = null;
 let liveOutputTranscriptTimer = null;
-let liveBackendText = "";
-let liveBackendHadTool = false;
+let liveInputTranscriptStartMs = null;
+let liveInputTranscriptEndMs = null;
+let liveOutputTranscriptStartMs = null;
+let liveOutputTranscriptEndMs = null;
+let liveInputTranscriptFragments = 0;
+let liveOutputTranscriptFragments = 0;
+const liveBackendResponses = new Map();
+let liveClientEventSerial = 0;
 let liveTypedTurnPending = false;
 const resultsPanel = document.querySelector("#resultsPanel");
 const resultsContent = document.querySelector("#resultsContent");
@@ -3071,41 +3077,18 @@ function log(label, value = "") {
   logEl.prepend(entry);
 }
 
-function summarizeRealtimeEvent(event) {
-  const summary = {
+function summarizeLiveEvent(event) {
+  return {
     type: event.type,
-    event_id: event.event_id,
-    response_id: event.response_id || event.response?.id,
-    item_id: event.item_id || event.item?.id,
-    activeResponseId,
-    activeAudioResponseId,
-    dataChannelState: dc?.readyState || null,
-    micEnabled: localAudioTrack?.enabled ?? null,
-    toolCallsInFlight,
-    awaitingToolResponse,
+    event_id: event.event_id || null,
+    delegation_id: event.delegation_id || event.delegation?.id || null,
+    nested_type: event.event?.type || null,
+    response_id: event.event?.response?.id || null,
+    item_type: event.event?.item?.type || null,
+    tool: event.event?.item?.name || null,
+    call_id: event.event?.item?.call_id || null,
+    error: event.error?.message || null,
   };
-
-  if (event.error) {
-    summary.error = event.error;
-  }
-  if (event.response?.status) {
-    summary.response_status = event.response.status;
-    summary.status_details = event.response.status_details;
-  }
-  if (event.item?.type) {
-    summary.item_type = event.item.type;
-    summary.item_status = event.item.status;
-    summary.item_name = event.item.name;
-    summary.call_id = event.item.call_id;
-  }
-  if (event.type === "response.done") {
-    summary.output_types = (event.response?.output || []).map((item) => item.type);
-  }
-  if (event.type === "session.created" || event.type === "session.updated") {
-    summary.turn_detection = event.session?.audio?.input?.turn_detection || null;
-  }
-
-  return summary;
 }
 
 function clientLog(event, data = {}, level = "info") {
@@ -14067,7 +14050,10 @@ function sendEvent(event) {
     return false;
   }
   if (event.type === "conversation.item.create") event = { ...event, type: "response.item.create" };
-  if (event.type === "response.create") event = { type: "response.create" };
+  if (event.type === "response.create") event = { type: "response.create", event_id: event.event_id };
+  if ((event.type === "response.item.create" || event.type === "response.create") && !event.event_id) {
+    event.event_id = `voice_agent_${++liveClientEventSerial}`;
+  }
   dc.send(JSON.stringify(event));
   return true;
 }
@@ -14787,6 +14773,11 @@ function clearResponseFallback() {
 // next questions are never captured (observed: no further log lines at all). After a few
 // seconds, break the stuck state and re-trigger the response if the channel is idle.
 function scheduleToolResponseWatchdog() {
+  // GPT Live's backend lifecycle arrives inside response.event, not as the top-level
+  // Realtime response.created that used to disarm this timer. Retrying response.create
+  // after four seconds starts a second delegated task, possibly repeating a search.
+  // Live keeps the microphone usable while tools run, so no recovery timer is needed.
+  if (liveSessionReady) return;
   clearToolResponseWatchdog();
   toolResponseWatchdogTimer = window.setTimeout(() => {
     toolResponseWatchdogTimer = null;
@@ -15067,6 +15058,8 @@ function cancelAssistantOutput(reason = "cancelled") {
 }
 
 function cleanupConnection() {
+  flushLiveInputTranscript({ allowLook: false });
+  flushLiveOutputTranscript();
   connectionGeneration += 1;
   clearResponseFallback();
   clearDisconnectWatchdog();
@@ -15094,8 +15087,13 @@ function cleanupConnection() {
   clearTimeout(liveOutputTranscriptTimer);
   liveInputTranscript = "";
   liveOutputTranscript = "";
-  liveBackendText = "";
-  liveBackendHadTool = false;
+  liveInputTranscriptStartMs = null;
+  liveInputTranscriptEndMs = null;
+  liveOutputTranscriptStartMs = null;
+  liveOutputTranscriptEndMs = null;
+  liveInputTranscriptFragments = 0;
+  liveOutputTranscriptFragments = 0;
+  liveBackendResponses.clear();
   liveTypedTurnPending = false;
   localStream = undefined;
   localAudioTrack = undefined;
@@ -17083,7 +17081,8 @@ function compactDetailForModel(output, fallbackEntity, { verbose = false } = {})
   };
 }
 
-// VOICE-AGENT-109: the Realtime data channel caps a single message (SCTP max-message-size).
+// VOICE-AGENT-109: WebRTC caps a single data-channel message (SCTP max-message-size),
+// regardless of whether the model behind it is Realtime or GPT Live.
 // A verbose detail payload can blow past it — observed on Game of Thrones (32 fine sections
 // + 8 seasons / 73 episodes), where `dc.send` threw "Trying to send message larger than
 // max-message-size" and the turn wedged (client-20260723.log). Everything we push through the
@@ -17092,8 +17091,8 @@ const DATA_CHANNEL_SAFETY_MARGIN = 2048;
 // Deliberately pessimistic. The 2026-07-23 session tells us the real ceiling sits BETWEEN a
 // compact Game of Thrones payload (~5 KB of sections, sent fine) and a verbose one (~30 KB,
 // rejected) — so it is far below the 256 KB browsers advertise for their own channels, and
-// 16 KB is the common SCTP negotiated value. Only used when the browser does not expose the
-// negotiated size; `dataChannelMaxMessageSize()` is the authority when it does.
+// 16 KB is the working transport ceiling, not a GPT Live context or output limit.
+// Only used when the browser does not expose the negotiated size.
 const DATA_CHANNEL_FALLBACK_MAX = 16384;
 // The 2026-07-23 v1.0.23 session settled this: `pc.sctp.maxMessageSize` OVER-STATES what the
 // connection accepts. Not one `tool_output_truncated` was logged (so the guard judged every
@@ -17101,7 +17100,7 @@ const DATA_CHANNEL_FALLBACK_MAX = 16384;
 // therefore an upper HINT, never a permission — it is clamped by this hard cap. 16 KB is the
 // only value the evidence supports: a compact Game of Thrones payload (detail + ~5 KB of
 // sections) goes through, a verbose one (detail + ~30 KB) does not. Raise it only once
-// `payload_bytes` from a real session proves a bigger message survives.
+// `payload_bytes` from a real Live session proves a bigger message survives.
 const DATA_CHANNEL_HARD_CAP = 16384;
 
 // The value the browser claims, kept for logging so we can finally compare claim vs reality.
@@ -17449,6 +17448,7 @@ function parseFunctionCallArgs(item) {
 function sendFunctionCallOutput(callId, output) {
   return sendEvent({
     type: "response.item.create",
+    event_id: `tool_result_${callId}`,
     item: {
       type: "function_call_output",
       call_id: callId,
@@ -17522,17 +17522,11 @@ const HOLDING_LINE_INSTRUCTIONS =
 const HOLDING_LINE_DELAY_MS = 900;
 const TOOL_HOLDING_LINE_DELAY_MS = 2500;
 
-function speakHoldingLine(reason) {
-  // Live manages its own speech while delegated work runs. A response.create here
-  // would start a second backend task, not a short out-of-band audio line.
-  clientLog("holding_line_skipped", { reason, reason_skipped: "Live manages speech" });
-}
-
-// Scheduled, never immediate: it must not race the response.cancel sent just before it (the
-// API rejects a create while the cancelled response is still winding down), and a fetch that
-// comes back in half a second should stay quiet rather than announce itself.
-function scheduleHoldingLine(reason, delayMs) {
-  return window.setTimeout(() => speakHoldingLine(reason), delayMs);
+function scheduleHoldingLine(_reason, _delayMs) {
+  // GPT Live speaks while its delegated backend works. A Realtime-style filler
+  // would launch another backend task; the old 900/2500 ms timers did nothing
+  // except post "holding_line_skipped" diagnostics.
+  return null;
 }
 
 function cancelHoldingLine(timer) {
@@ -18250,9 +18244,13 @@ async function handleFunctionCall(item) {
     handleZoomMapCall(item, args);
     return;
   }
-  args.ui_language = item.name === "query_text2sql"
-    ? detectUiLanguageFromText(lastUserTranscript || args.query)
-    : normalizeUiLanguage(activeUiLanguage || currentSearchState?.ui_language || "en");
+  // Live transcripts arrive as fragments. A short proper-name fragment has no
+  // language markers and would otherwise reset a French conversation to English.
+  // Keep the backend's explicit language, or the established conversation language.
+  const spokenLanguage = detectUiLanguageFromText(lastUserTranscript || args.query);
+  args.ui_language = spokenLanguage === "fr"
+    ? "fr"
+    : normalizeUiLanguage(args.ui_language || activeUiLanguage || currentSearchState?.ui_language || "en");
   if (item.name === "query_text2sql" && pronounGuardTranscript !== lastUserTranscript) {
     // VOICE-AGENT-225: a group's "they" first, then a person's "he" (VOICE-AGENT-217).
     const group = groupInFocus();
@@ -18670,12 +18668,89 @@ async function maybeForceVerboseActiveEntityRefetch(transcript) {
   }
 }
 
+// Live has no transcript-done event or item id. Its start/end timestamps describe
+// session media time; packet delivery gaps do not define spoken turns. A media-time
+// gap separates turns, while the quiet timer only finalizes the last buffered one.
+const LIVE_TRANSCRIPT_MEDIA_GAP_MS = 2500;
+const LIVE_TRANSCRIPT_QUIET_MS = 2800;
+
+function flushLiveInputTranscript({ allowLook = true } = {}) {
+  clearTimeout(liveInputTranscriptTimer);
+  liveInputTranscriptTimer = null;
+  const transcript = liveInputTranscript.trim();
+  const start_ms = liveInputTranscriptStartMs;
+  const end_ms = liveInputTranscriptEndMs;
+  const fragments = liveInputTranscriptFragments;
+  liveInputTranscript = "";
+  liveInputTranscriptStartMs = null;
+  liveInputTranscriptEndMs = null;
+  liveInputTranscriptFragments = 0;
+  if (!transcript) return;
+  if (isAsrPromptEcho(transcript)) {
+    clientLog("user_transcript_discarded", { transcript, source: "live", reason: "asr_prompt_echo", start_ms, end_ms });
+    return;
+  }
+  lastUserTranscript = transcript;
+  const detectedLanguage = detectUiLanguageFromText(transcript);
+  // A name alone is not evidence that the speaker changed language.
+  if (detectedLanguage === "fr" || transcript.split(/\s+/).length >= 4) {
+    activeUiLanguage = detectedLanguage;
+  }
+  addRetainedContext({ type: "user", text: transcript });
+  clientLog("user_transcript", { transcript, source: "live", start_ms, end_ms, fragments });
+  if (allowLook && !agentAboutIntent(transcript)) startArmedLookTurnFromTranscript(transcript);
+}
+
+function flushLiveOutputTranscript() {
+  clearTimeout(liveOutputTranscriptTimer);
+  liveOutputTranscriptTimer = null;
+  const transcript = liveOutputTranscript.trim();
+  const start_ms = liveOutputTranscriptStartMs;
+  const end_ms = liveOutputTranscriptEndMs;
+  const fragments = liveOutputTranscriptFragments;
+  liveOutputTranscript = "";
+  liveOutputTranscriptStartMs = null;
+  liveOutputTranscriptEndMs = null;
+  liveOutputTranscriptFragments = 0;
+  if (transcript) {
+    addRetainedContext({ type: "assistant", text: transcript });
+    clientLog("assistant_transcript", { transcript, source: "live", start_ms, end_ms, fragments });
+    liveTypedTurnPending = false;
+  }
+  hidePersonaBadge();
+}
+
+function liveTranscriptHasNewTurn(previousEndMs, startMs) {
+  return Number.isFinite(previousEndMs) && Number.isFinite(startMs)
+    && startMs - previousEndMs > LIVE_TRANSCRIPT_MEDIA_GAP_MS;
+}
+
 async function handleServerEvent(event) {
-  log(event.type, event);
-  clientLog("realtime_event", summarizeRealtimeEvent(event), event.type === "error" ? "error" : "info");
+  const nestedType = event.type === "response.event" ? event.event?.type : null;
+  if (["session.started", "session.closed", "session.delegation.created", "error"].includes(event.type)
+    || (event.type === "response.event" && (
+      ["response.completed", "response.failed"].includes(nestedType)
+      || (nestedType === "response.output_item.done" && event.event?.item?.type === "function_call")
+    ))) {
+    log("live event", summarizeLiveEvent(event));
+  }
+  // Persist specific Live milestones below. Posting every transcript/Responses delta to
+  // /client-log flooded NGINX even though the server discarded realtime_event on write.
+  if (event.type === "error") {
+    clientLog("live_error", {
+      code: event.error?.code || null,
+      message: event.error?.message || null,
+      client_event_id: event.client_event_id || event.error?.event_id || null,
+    }, "error");
+  }
 
   if (event.type === "session.started") {
     liveSessionReady = true;
+    clientLog("live_session_started", {
+      model: event.session?.model || null,
+      speech_eagerness: event.session?.speech_eagerness || null,
+      delegation_type: event.session?.delegation?.type || null,
+    });
     setStatus("Connected", "live");
     seedRetainedContext("new Live session");
     const queued = pendingRealtimeTextTurns.splice(0);
@@ -18687,7 +18762,7 @@ async function handleServerEvent(event) {
     return;
   }
   if (event.type === "session.closed") {
-    clientLog("live_session_closed", { usage: event.usage || null });
+    clientLog("live_session_closed", { reason: event.reason || null, usage: event.usage || null });
     cleanupConnection();
     handledCallIds.clear();
     pendingReconnectResume = null;
@@ -18696,76 +18771,98 @@ async function handleServerEvent(event) {
     return;
   }
   if (event.type === "session.input_transcript.delta") {
-    if (!liveInputTranscript) userTurnSerial += 1;
+    // A caller interruption ends the assistant utterance even if its final delta
+    // was delivered less than one quiet interval ago.
+    if (liveOutputTranscript) flushLiveOutputTranscript();
+    if (liveTranscriptHasNewTurn(liveInputTranscriptEndMs, event.start_ms)) flushLiveInputTranscript();
+    if (!liveInputTranscript) {
+      userTurnSerial += 1;
+      liveInputTranscriptStartMs = Number.isFinite(event.start_ms) ? event.start_ms : null;
+    }
     liveInputTranscript += event.delta || "";
+    liveInputTranscriptFragments += 1;
+    if (Number.isFinite(event.end_ms)) liveInputTranscriptEndMs = event.end_ms;
     lastUserTranscript = liveInputTranscript;
-    activeUiLanguage = detectUiLanguageFromText(liveInputTranscript);
+    if (detectUiLanguageFromText(liveInputTranscript) === "fr") activeUiLanguage = "fr";
     showUserSubtitleText(liveInputTranscript);
     clearTimeout(liveInputTranscriptTimer);
-    liveInputTranscriptTimer = window.setTimeout(() => {
-      const transcript = liveInputTranscript.trim();
-      liveInputTranscript = "";
-      if (!transcript || isAsrPromptEcho(transcript)) return;
-      lastUserTranscript = transcript;
-      activeUiLanguage = detectUiLanguageFromText(transcript);
-      addRetainedContext({ type: "user", text: transcript });
-      clientLog("user_transcript", { transcript, source: "live" });
-      if (!agentAboutIntent(transcript)) startArmedLookTurnFromTranscript(transcript);
-    }, 900);
+    liveInputTranscriptTimer = window.setTimeout(flushLiveInputTranscript, LIVE_TRANSCRIPT_QUIET_MS);
     return;
   }
   if (event.type === "session.output_transcript.delta") {
+    if (liveTranscriptHasNewTurn(liveOutputTranscriptEndMs, event.start_ms)) flushLiveOutputTranscript();
+    if (!liveOutputTranscript) liveOutputTranscriptStartMs = Number.isFinite(event.start_ms) ? event.start_ms : null;
     const delta = event.delta || "";
     liveOutputTranscript += delta;
+    liveOutputTranscriptFragments += 1;
+    if (Number.isFinite(event.end_ms)) liveOutputTranscriptEndMs = event.end_ms;
     if (liveTypedTurnPending || !speakerOutputEnabled || spokenSubtitlesEnabled()) {
       showSubtitleText(liveOutputTranscript);
     }
     syncSpokenCardHighlightFromTranscriptDelta(delta);
     showPersonaBadge();
     clearTimeout(liveOutputTranscriptTimer);
-    liveOutputTranscriptTimer = window.setTimeout(() => {
-      const transcript = liveOutputTranscript.trim();
-      liveOutputTranscript = "";
-      if (transcript) {
-        addRetainedContext({ type: "assistant", text: transcript });
-        clientLog("assistant_transcript", { transcript, source: "live" });
-        liveTypedTurnPending = false;
-      }
-      hidePersonaBadge();
-    }, 1100);
+    liveOutputTranscriptTimer = window.setTimeout(flushLiveOutputTranscript, LIVE_TRANSCRIPT_QUIET_MS);
+    return;
+  }
+  if (event.type === "session.delegation.created") {
+    clientLog("live_delegation_created", {
+      delegation_id: event.delegation?.id || null,
+      target: event.delegation?.target || null,
+      offset_ms: event.offset_ms ?? null,
+    });
     return;
   }
   if (event.type === "response.event") {
     const nested = event.event || {};
+    const delegationId = event.delegation_id || "uncorrelated";
+    const backend = liveBackendResponses.get(delegationId) || { text: "", hadTool: false };
+    liveBackendResponses.set(delegationId, backend);
     if (nested.type === "response.output_text.delta") {
-      liveBackendText += nested.delta || "";
-    } else if (nested.type === "response.output_text.done" && !liveBackendText) {
-      liveBackendText = nested.text || "";
-    } else if (nested.type === "response.output_item.done" && nested.item?.type === "message" && !liveBackendText) {
-      liveBackendText = (nested.item.content || [])
+      backend.text += nested.delta || "";
+    } else if (nested.type === "response.output_text.done" && !backend.text) {
+      backend.text = nested.text || "";
+    } else if (nested.type === "response.output_item.done" && nested.item?.type === "message" && !backend.text) {
+      backend.text = (nested.item.content || [])
         .filter((part) => part.type === "output_text")
         .map((part) => part.text || "")
         .join("\n");
     }
     if (nested.type === "response.output_item.done" && nested.item?.type === "function_call") {
-      liveBackendHadTool = true;
+      backend.hadTool = true;
       await handleFunctionCall(nested.item);
     } else if (nested.type === "response.completed" || nested.type === "response.failed") {
       if (nested.type === "response.failed") {
         setStatus("Task failed", "error");
-        clientLog("live_backend_failed", { response: nested.response || null }, "error");
+        clientLog("live_backend_failed", {
+          delegation_id: delegationId,
+          response_id: nested.response?.id || null,
+          status_details: nested.response?.status_details || null,
+        }, "error");
+        liveBackendResponses.delete(delegationId);
+        awaitingToolResponse = false;
+        clearToolResponseWatchdog();
       } else {
-        const answer = liveBackendText.trim();
+        const answer = backend.text.trim();
+        clientLog("live_backend_completed", {
+          delegation_id: delegationId,
+          response_id: nested.response?.id || null,
+          had_tool: backend.hadTool,
+          answer_length: answer.length,
+          usage: nested.response?.usage || null,
+        });
         if (answer && (liveTypedTurnPending || !speakerOutputEnabled)) {
           showSubtitleText(answer);
         }
-        if (answer && liveTypedTurnPending && !liveBackendHadTool) {
+        if (answer && liveTypedTurnPending && !backend.hadTool) {
           sendEvent({ type: "session.commentary.append", delegation_id: null,
             event_id: `typed_answer_${Date.now()}`,
             content: `Answer the caller's ${activeUiLanguage === "fr" ? "French" : "English"} question in that language, using this verified answer: ${answer.slice(0, 1350)}` });
         }
-        liveBackendText = "";
-        liveBackendHadTool = false;
+        backend.text = "";
+        if (!backend.hadTool || answer) liveBackendResponses.delete(delegationId);
+        awaitingToolResponse = false;
+        clearToolResponseWatchdog();
         setStatus("Connected", "live");
       }
     }

@@ -35,6 +35,7 @@ class FakeClient:
         assert json["transport"] == {"type": "webrtc", "sdp": "offer-sdp"}
         session = json["session"]
         assert session["model"] == "gpt-live-1.2"
+        assert session["speech_eagerness"] == "medium"
         assert session["delegation"]["type"] == "responses"
         backend = session["delegation"]["responses"]
         assert backend["parallel_tool_calls"] is False
@@ -59,6 +60,11 @@ async def check():
     assert response.body == b"answer-sdp"
     assert response.headers["content-type"].startswith("application/sdp")
     assert response.headers["x-openai-call-id"] == "live_test"
+    for event in (
+        "live_session_started", "live_session_closed", "live_delegation_created",
+        "live_backend_completed", "live_backend_failed", "live_error", "live_text_sent",
+    ):
+        assert event in main.HARNESS_LOG_EVENTS, event
     print("Live session bridge: OK")
 
 
