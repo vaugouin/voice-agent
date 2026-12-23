@@ -4,18 +4,19 @@ This document describes the current browser UI behavior implemented by `app/stat
 
 The app has one persistent shell, one control row, one status row, one hidden audio element, one results area, one cold-load splash screen, one assistant subtitle overlay, one opt-in user transcript subtitle lane, and several dynamic controls created by JavaScript. Most visibility is driven by these state variables:
 
-- `sessionRunning`: true while a Realtime WebRTC audio session is considered active.
+- `sessionRunning`: true while a GPT Live WebRTC conversation is connecting or active, including one started by a typed question.
+- `liveSessionReady`: true after the Live data channel and session are ready to accept turns.
+- `userMicrophoneOpen`: the ear's input preference; typed questions start with it false.
+- `speakerOutputEnabled`: the mouth's output preference; it sets `remoteAudio.muted` independently of the microphone.
 - `textChatInFlight`: true while a typed question is being processed by `/text-chat`.
 - `textChatAbortController`: aborts the current `/text-chat` request when a newer text turn or New conversation cancels it.
-- `dictationActive`: true while the idle microphone dictation recorder is capturing audio for `/transcribe`.
-- `dictationTranscribing`: true while captured idle dictation audio is being transcribed and submitted to `/text-chat`.
 - `questionInput.value`: determines whether the typed-question path is active.
 - `lookMenuOpen`: true while the Look source menu is open. The Look button itself has no state; this one belongs to the popup.
 - `lookPendingCapture`: a photo that has been decoded and resized but not confirmed. It exists only while the confirmation overlay is up, and holds the resized blob, its dimensions and a local object URL.
 - `lookAttachedImage`: the photo the conversation is currently about, once confirmed and deposited. Holds the API's `image_ref`, a local object URL for the thumbnail, the source (`camera` or `library`), the byte size, the dimensions and the purge date. `null` when no photo is attached.
 - `lookCaptureGeneration`: invalidates an in-flight decode or deposit when the user cancels, retakes, or starts a new conversation.
 - `lookCameraAvailable`: false when `enumerateDevices()` reports no `videoinput`, which removes the camera entry from the source menu. It fails open: a browser that will not answer keeps the entry.
-- `pendingRealtimeTextTurns`: typed turns submitted after Start while the Realtime data channel is still opening; they are sent when the channel opens.
+- `pendingRealtimeTextTurns`: typed turns submitted while the Live data channel is opening; they are sent when the session is ready.
 - `resultsPanel.hidden`: determines whether result/detail content is visible and whether compact results mode is active.
 - `launchSplashHasRun`: true after the cold-load splash sequence starts; prevents the splash from replaying on New conversation or later showcase renders.
 - `launchSplashActive`: true while the splash overlay is visible or in its handoff sequence.
@@ -77,6 +78,7 @@ The control row is `.controls`. It contains, in order:
 
 - App menu button.
 - Start/Stop button slot.
+- Audio output mouth toggle slot.
 - Microphone open/closed toggle slot.
 - Look button slot (opens the photo source menu).
 - Back button.
@@ -85,15 +87,15 @@ The control row is `.controls`. It contains, in order:
 - Submit question button.
 - New conversation button.
 
-The row uses flex layout, bottom alignment, 10px gaps, and wrapping when the viewport is narrow.
+The row uses a centered flex layout on wide screens. On phones it forms a compact three-row dock: menu/history/new controls, session/mouth/ear/Look controls, then the full-width text composer. Results stay below the dock.
 
 ### The three glyph controls: one size, one centring rule (VOICE-AGENT-182)
 
 The mouth, ear and eye share a single sizing block in `styles.css`, because they share a button
 (52 × 42px in every viewport) and must look like one family.
 
-- **Glyph size is `1.8rem` for all four glyph elements** (`.startMicIconMouth`,
-  `.stopMicIconMouth`, `.microphoneStateEar`, `.lookStateEye`). The ceiling is set by the **ear**,
+- **Glyph size is `1.8rem` for the mouth, ear and eye** (`.speakerStateMouth`,
+  `.microphoneStateEar`, `.lookStateEye`). The ceiling is set by the **ear**,
   not by the button: at one font-size the ear's ink is 1.04× tall against the mouth's 0.74 and the
   eye's 0.80, so the ear runs out of vertical room first. At `1.8rem` its ink is 30px in a 42px
   button, leaving 6px clear above and below; `2rem` leaves 4.4px and `2.2rem` only 2.7px, which
@@ -105,7 +107,7 @@ The mouth, ear and eye share a single sizing block in `styles.css`, because they
   every glyph within 0.12px of the button centre. Because the unit is `em`, changing the glyph
   size keeps the correction correct.
 - **The cross offsets are in `px`**, because they position a badge against a fixed button, not
-  against the glyph. `.startMicIconCross` and `.microphoneStateCross` are `1.08rem` at
+  against the glyph. `.speakerStateCross` and `.microphoneStateCross` are `1.08rem` at
   `translate(12px, -11px)`, which is the top-right corner; the `-11px` folds in the badge's own
   ink offset. A cross grown in step with the glyph would start to leave the button at this size,
   and it would force the glyph off centre to make room, which is what the old composition did.
@@ -208,14 +210,14 @@ Both buttons occupy the same grid cell inside `.sessionButtonSlot`, so only one 
 
 Element: `#startButton`
 
-Purpose: starts a Realtime WebRTC microphone session.
+Purpose: starts a GPT Live WebRTC conversation with microphone input open.
 
 Visual:
 
-- Uses a lips-and-cross visual made from lips and cross icon text in `.startMicIcon`: the lips centred in the button, the cross as a badge in the top-right corner (VOICE-AGENT-182).
-- Green background inherited from the base `button` style.
+- Uses a power icon. The mouth beside it is the separate audio output control.
+- Dark background.
 - 52px minimum width.
-- The Mute button carries the same `.stopMicIcon` structure and the same glyph size, so the lips do not change size when the session starts.
+- The End button occupies the same slot and uses the same power icon.
 
 Default state after page initialization:
 
@@ -267,12 +269,11 @@ Start error behavior:
 
 Element: `#stopButton`
 
-Purpose: manually stops a Realtime WebRTC microphone session.
+Purpose: ends the GPT Live conversation.
 
 Visual:
 
-- Uses the lips icon text from `index.html`.
-- Green background matching the Start control.
+- Uses the power icon from `index.html`, with a red background.
 - 52px minimum width.
 
 Default state:
@@ -294,7 +295,7 @@ Click behavior:
 2. Sets `manuallyStopped = true`.
 3. Clears reconnect timers.
 4. Releases the wake lock.
-5. Closes the data channel and peer connection.
+5. Sends `session.close` when the Live session is ready, then closes the data channel and peer connection after the server finishes or the closing timeout fires.
 6. Stops local microphone tracks.
 7. Clears active response IDs and tool/microphone gate counters.
 8. Clears handled Realtime function call IDs.
@@ -309,11 +310,24 @@ Important distinction:
 - Stop does not clear retained context.
 - New conversation is the control that clears the UI and retained context.
 
+## Audio Output Toggle
+
+Element: `#speakerToggleButton`
+
+Purpose: switches assistant audio playback on or off without changing the Live session or microphone input. The mouth is visible in both states; a cross appears when output is off.
+
+State and transition:
+
+- `speakerOutputEnabled` starts true and is independent of `userMicrophoneOpen`.
+- A click flips `speakerOutputEnabled`, updates `aria-pressed`, `aria-label`, `title` and `.isClosed`, and sets `remoteAudio.muted` to its inverse.
+- A newly received remote stream reapplies the preference, including after reconnect.
+- Muting output does not prevent text responses or tool results from appearing.
+
 ## Microphone Toggle
 
 Element: `#microphoneToggleButton`
 
-Purpose: manually opens or closes microphone input during a running Realtime WebRTC session. When no Realtime session is running and the text box is empty, the same control starts and stops idle dictation for text-mode answers.
+Purpose: opens or closes microphone input during a GPT Live conversation. When no session is running, a click starts a Live voice conversation.
 
 Visual:
 
@@ -324,31 +338,19 @@ Visual:
 
 State:
 
-- `userMicrophoneOpen` stores the user's manual microphone preference during Realtime sessions.
-- The toggle is disabled during Realtime sessions while no local microphone track exists.
-- When no audio session is running, the control displays the closed state unless idle dictation is recording.
-- Idle dictation is available whenever the browser supports `getUserMedia` and `MediaRecorder`. The control stays enabled even with typed text in the box; it is only disabled when recording is genuinely unsupported (and, during a Realtime session, when no local microphone track exists).
-- While idle dictation is active, the control displays the open state; clicking it stops the recording and submits it for transcription.
-- While idle dictation audio is being transcribed or `/text-chat` is in flight, the control stays **enabled**: clicking it supersedes the in-flight work (cancels the current transcription/answer) and starts a fresh recording, so the user can ask again without waiting. Labels reflect state: `Ask again` while busy, `Dictate question` when idle.
+- `userMicrophoneOpen` stores the user's input preference during Live sessions.
+- When no session is running, the control displays the closed state. A click starts a voice session and requests microphone access.
+- A typed question can start a session with the ear closed and no microphone permission request. The ear can then open it in that same conversation.
+- Closing the ear replaces the outbound microphone track with silence and releases the captured track. Opening it requests a fresh microphone track and replaces the silence track.
 - The app can still temporarily mute the microphone while tool output or assistant audio is pending; those automatic gates do not flip `userMicrophoneOpen`.
 
 Click behavior:
 
-Realtime session:
+Live session:
 
-1. Does nothing until a session is running and a local microphone track exists.
-2. Toggles `userMicrophoneOpen`.
+1. If no session is running, opens the microphone and starts a Live voice conversation.
+2. Otherwise, toggles `userMicrophoneOpen` and switches the outbound track between microphone and silence.
 3. Calls `syncMicrophone("manual microphone toggle")`.
-4. Updates the local audio track's `enabled` state through `setMicrophoneEnabled()`.
-
-Idle dictation:
-
-1. If a previous transcription or `/text-chat` answer is still in flight, or the text box has typed text, supersedes it: cancels the in-flight transcription/answer, clears the text box, then continues.
-2. Starts microphone capture with `MediaRecorder`.
-3. Sets status to `Dictation listening`.
-4. Auto-stops after detected speech followed by silence, no speech for the no-speech timeout, the max duration cap, or a second click.
-5. Sends the audio blob to `/transcribe`.
-6. Sends the returned transcript to `/text-chat` and renders text-mode results.
 
 ## Look Toggle
 
@@ -461,7 +463,7 @@ Elements:
 - `#questionInput`
 - `#submitQuestionButton`
 
-Purpose: submits typed questions either through an active connected Realtime session for spoken answers, or through `/text-chat` for text-only answers, and renders tool results in the same results area used by voice.
+Purpose: submits typed questions through the GPT Live conversation, starting one with the microphone closed when needed. Photo turns continue to use their guarded HTTP vision path. Tool results render in the same area used by voice.
 
 Visual:
 
@@ -470,7 +472,7 @@ Visual:
 - Minimum height: 42px.
 - Maximum height: 180px.
 - Grows vertically with content until max height, then scrolls internally.
-- `.questionComposer` flexes to fill remaining width in the control row and keeps the textarea and submit button together when the row wraps.
+- `.questionComposer` flexes to fill remaining width on wide screens and spans the bottom row of the phone dock.
 - The textarea flexes to fill remaining space inside `.questionComposer`.
 - The submit button appears immediately to the right of the textarea as a round white control with a black up arrow.
 
@@ -494,7 +496,7 @@ It does three things:
 Start-button interaction:
 
 - Typing text does not hide or disable the Start button.
-- Start remains available while text is present so the user can switch into the Realtime voice path without clearing the text box.
+- Start remains available while text is present so the user can open the microphone before submitting it.
 
 Keyboard rules:
 
@@ -508,23 +510,18 @@ Submit behavior in `sendTextMessage()`:
 
 1. Reads `questionInput.value.trim()`.
 2. Returns immediately if the trimmed value is empty **and** no photo is attached.
-3. If a Realtime session is running, enters the typed Realtime path, regardless of whether microphone input is open or manually closed.
-4. If that session is still opening and its data channel is not open yet, queues the typed turn and sends it when the channel opens; queued text is not added to retained context until it is sent.
-5. Once the data channel is open, sends `response.cancel` when a Realtime response is still generating, and sends `output_audio_buffer.clear` when its spoken audio is playing.
-6. Sends the typed message as an `input_text` conversation item followed by `response.create`.
-7. Keeps the audio session connected so the new response plays through the remote audio stream.
-8. Otherwise, if a Realtime response is active on an open data channel, sends `response.cancel`; if any audio connection objects exist (`pc`, `dc`, or `localStream`), calls `stop()`.
-9. For the `/text-chat` path, sets `textChatInFlight = true`; Start remains visible unless a Realtime session is running.
-10. Clears and resizes the textarea, re-syncs the submit button (it stays visible when a photo is still attached, so a second question about it needs no typing), saves the submitted text as `lastUserTranscript`, and adds it to retained context.
-11. For the Realtime typed path, sets status to `Connecting for voice reply` while queued and `Thinking` once sent; for the `/text-chat` path, sets status to `Thinking in text`.
-12. For the `/text-chat` path, calls `/text-chat`.
+3. If the photo is armed, takes the existing picture route: a ready Live session receives a guarded Look turn, otherwise the HTTP `/text-chat` vision route handles it without ending the conversation.
+4. If a Live session is ready, sends the typed text as a `response.item.create` item with `input_text`, followed by `response.create`.
+5. If the session is connecting, queues the text until it is ready.
+6. If no session exists, queues the text and starts a text-only Live WebRTC session with the microphone closed and no permission prompt.
+7. Clears and resizes the textarea, re-syncs the submit button, and saves the text as `lastUserTranscript`.
+8. Sets status to `Connecting for reply` while queued and `Thinking` once sent.
 
-Realtime typed response behavior:
+Live typed response behavior:
 
-- Available from the time the audio session starts, whether microphone input is open or manually closed; turns submitted before the data channel opens are queued for Realtime delivery, and multiple queued turns are inserted before one response is requested.
-- Interrupts any current spoken answer immediately before submitting the new typed turn.
-- Uses the same Realtime conversation, tool calls, rendered tool results, spoken response playback, and retained-context handling as spoken turns.
-- Does not set `textChatInFlight` or stop the active audio transport.
+- Available with the microphone open or closed. The typed turn stays in the same Live session as spoken turns.
+- Uses the same tools, rendered results, audio output preference and retained context as spoken turns.
+- Does not set `textChatInFlight` or stop the active WebRTC transport.
 
 `/text-chat` response success:
 
@@ -544,37 +541,6 @@ Realtime typed response behavior:
 - Status becomes `Text error` with error dot.
 - Error is logged.
 - `textChatInFlight` is set back to false.
-
-## Idle Dictation
-
-Elements:
-
-- `#microphoneToggleButton`
-- Browser `MediaRecorder`
-- Local `POST /transcribe`
-- Local `POST /text-chat`
-
-Purpose: lets the user speak a text-mode question without starting the Realtime WebRTC voice session.
-
-Availability:
-
-- No Realtime session is running.
-- The question box is empty.
-- No `/text-chat` response is in flight.
-- The browser exposes `navigator.mediaDevices.getUserMedia`.
-- The browser exposes `MediaRecorder`.
-
-Flow:
-
-1. Clicking the closed microphone toggle starts dictation.
-2. The Start button remains visible while dictation is active or transcribing.
-3. The status becomes `Requesting microphone`, then `Dictation listening`.
-4. The recorder captures browser microphone audio in a supported format, preferring WebM/Opus.
-5. The recorder auto-stops after speech followed by silence, no detected speech for the no-speech timeout, the max duration cap, or a second microphone-toggle click.
-6. The status becomes `Transcribing speech`.
-7. The browser posts the raw audio blob to `/transcribe`.
-8. If the transcript is non-empty, the browser submits that transcript through the same `/text-chat` path as typed text, with log source `dictation`.
-9. If no transcript is returned, the status becomes `No speech detected` and the subtitle overlay reports that no question was heard.
 
 ## Status Panel
 
@@ -619,23 +585,21 @@ Known status texts and transitions:
 
 - `Idle`: initial page state, after Stop, after New conversation.
 - `Requesting microphone`: immediately after starting a new audio session.
-- `Creating Realtime call`: after local SDP offer creation and before `/session` completes.
-- `Connecting for voice reply`: after text is submitted during Realtime connection setup and before its data channel opens.
+- `Connecting`: when a typed question starts a text-only Live session.
+- `Creating Live call`: after local SDP offer creation and before `/session` completes.
+- `Connecting for reply`: after text is submitted during Live connection setup and before its data channel opens.
 - `Connected`: when the data channel opens, after `response.done`, and after self-healed reconnect.
 - `Listening`: on `input_audio_buffer.speech_started`, unless microphone input is currently gated by tool work.
 - `Thinking`: on `input_audio_buffer.committed`, or after a typed turn is sent through an active Realtime session.
 - `Responding`: on `response.created`.
-- `Error`: on Realtime error events, except `conversation_already_has_active_response`.
+- `Error`: on Live error events.
 - `Reconnecting`: during scheduled reconnect attempts.
 - `Disconnected`: when reconnects are abandoned or reconnect fails.
 - `Thinking in text`: after `/text-chat` question submit.
 - `Text response`: after `/text-chat` response success.
 - `Text error`: after `/text-chat` response failure.
-- `Realtime text error`: if a typed Realtime turn cannot be fully sent because its data channel closes.
-- `Dictation listening`: while idle microphone dictation is recording.
-- `Transcribing speech`: after idle dictation recording stops and before the transcript is submitted to `/text-chat`.
-- `No speech detected`: when idle dictation produced no usable transcript.
-- `Dictation error`: when recording or transcription fails.
+- `Live text error`: if a typed Live turn cannot be fully sent because its data channel closes.
+- `Finishing conversation`: after Stop sends `session.close` and before the Live session closes.
 
 Status visibility rule summary:
 
@@ -902,7 +866,7 @@ When the API hint (`upstream.representation`, FASTAPI-TEXT2SQL-349/-354, phase 2
 - **Yes / No** (`verdict`, phase 2 lot B, `renderVerdict()`): "Yes" or "No" ("Oui" / "Non") large in `.t2sVerdict`, with a check or a cross glyph, then the evidence drawn by the renderer of the next entry of `representation_options`: the detail sheet (`renderSingleRecordResult()`, which fetches the entity as the single-record path does), the poster grid, or the number card; nothing for an empty result, which reads "Nothing in the database matches this question." under the No. Never "false": an empty result cannot tell "it is not so" from "the database does not have it".
 - **Histogram** (`histogram`, phase 2 lot C, `renderHistogram()`): one column per bin of `summary_facts.histogram`, in bin order, the columns touching; an empty bin the API filled in keeps its slot with a dashed baseline. The count is printed over each column up to twelve bins, over the peak always; every column has its range and count as its accessible name ("120 to 149 min: 5"). The axis title names the quantity, its unit and the bin width ("Runtime (min), bins of 30 min"); a long axis scrolls inside its box.
 - **Shares** (`share-bar`, phase 2 lot C, `renderShareBar()`): one 100% bar, a segment per part in the API's order, the percentage written on every segment of 12% or more; the legend below lists every part with its swatch, its label, its count and its percentage (the numbers never rest on the colour). `GENDER` codes read women / men / non-binary / not set; one share alone is the part and the rest, the rest striped.
-- **Drill-down** (histogram, trend columns, shares): a bucket that holds rows (a non-empty bin, a column, a part other than one share alone or its rest) asks a follow-up question built from the original question and the bucket ("Among the items counted in \"...\", list those whose number of seasons is 3."), through `askText2SqlFollowUp()`: the branch a typed question with words takes, a typed Realtime turn while the voice session runs, else `/text-chat`; the conversation shows the question and the agent answers it. The column of a histogram or a trend is a `button.t2sDrill` named by its range, its count and the question; a share part asks it from its segment (mouse) and its legend name, or its numbers when the row opens an entity sheet. Wording and rules are those of t2s-front (contract in fastapi-text2sql's README).
+- **Drill-down** (histogram, trend columns, shares): a bucket that holds rows (a non-empty bin, a column, a part other than one share alone or its rest) asks a follow-up question built from the original question and the bucket ("Among the items counted in \"...\", list those whose number of seasons is 3."), through `askText2SqlFollowUp()`: the same Live path as a typed question with words; the conversation shows the question and the agent answers it. The column of a histogram or a trend is a `button.t2sDrill` named by its range, its count and the question; a share part asks it from its segment (mouse) and its legend name, or its numbers when the row opens an entity sheet. Wording and rules are those of t2s-front (contract in fastapi-text2sql's README).
 - **Pie** (`share-bar` with `summary_facts.share.shape == "pie"`, `renderSharePie()`): the parts as an SVG ring from the top, clockwise, in the order and hues of the bar, beside the same legend (above it on a phone); an arc asks the part's follow-up. Any other shape draws the bar.
 - **Flags** (`flag-list`, phase 2 lot C, `renderFlagList()`): one row per country, the flag, the name in the UI language (the place's own name when it is not the country's: England), and the count with a thin bar when the rows carry one. The flag shows as its ISO code in a small badge unless a canvas test finds that this browser draws flag emoji (not on Windows); a location row opens its sheet.
 - **Scatter** (`scatter`, phase 3 lot A, `renderScatter()`): one dot per point of `summary_facts.scatter`, x across and y up, no chart library: the grid is an SVG stretched over the plot (non-scaling strokes), the dots and the tick labels are HTML placed by percentage, so the text keeps its size from 390 px to a desktop (plot 260 px high, 340 px from 700 px wide). Axis titles name the quantity and its unit ("Budget ($)", "IMDb votes (log scale)" / "Votes IMDb (échelle log)"); four to six round ticks in the unit's short form (`$500M`, `1K`, `1940`). Each dot is a 24 px button around a 10 px mark with its title and both values as its name; the first tap (or Enter) shows the title, the poster and both values under the plot, a second tap on the same dot (or the title under the plot) opens the entity sheet. The highest point is ringed and shown first; the selected dot grows and gets an outline, so nothing reads from colour alone. Close points overlap and the later one takes the tap: the visually hidden table (title, x, y) and the Table chip list every point. Load more adds rows to the table and the cards, not points: the plot is the API's first page.
@@ -1083,7 +1047,7 @@ Click:
 1. If the briefing for this record, language and persona is already in `briefCache`, it is delivered again at once, with no request.
 2. Otherwise the button is disabled and reads `Thinking…`, and the browser posts the page's detail tool and arguments to `POST /brief`. The server fetches the detail with its verbose Wikipedia content and writes the briefing (`BRIEF_INSTRUCTIONS`, `app/main.py`). Nothing is searched and the page is not repainted.
 3. On success the text is cached and a **The essentials** block (`.detailBrief`) appears right under the button, then the text is delivered. The block spans the header's full width and its text flows into columns of about 42 characters (`column-width: 42ch`): two on a laptop, one on a phone, so lines stay short without leaving half the width empty. Delivery:
-   - **Voice session open** (`sessionRunning` and the data channel open): sent as a typed Realtime turn prefixed with `BRIEF_VOICE_TURN_PREFIX`, so the model reads it aloud; subtitles follow the usual spoken-subtitle rules.
+   - **Live session open** (`sessionRunning` and the data channel open): sent as a typed Live turn prefixed with `BRIEF_VOICE_TURN_PREFIX`, so the model reads it aloud; subtitles follow the usual spoken-subtitle rules.
    - **No voice session**: added to retained context as an assistant turn and shown through the assistant subtitle overlay, with the persona badge, like a `/text-chat` answer.
 4. If the user left the page before the answer arrived, the text is cached but neither shown nor delivered; it appears when the page is shown again.
 5. On failure the subtitle overlay says `The briefing could not be prepared. Try again in a moment.` and `brief_error` is logged. The button is re-enabled in every case.
@@ -1174,7 +1138,7 @@ It also:
 
 Element: `#subtitleOverlay`
 
-Purpose: shows assistant text output as temporary readable captions. It is used for typed assistant responses, typed response errors, and opt-in Realtime voice-mode assistant subtitles when the session has spoken subtitles enabled.
+Purpose: shows assistant text output as temporary readable captions. Live output transcripts appear for typed turns, when the mouth is off, or when assistant subtitles are enabled. HTTP photo responses and errors also use this overlay.
 
 Visual:
 
@@ -1197,8 +1161,8 @@ Default state:
 Input:
 
 - `showSubtitleText(text)` removes explicit backend/database ID mentions, then normalizes and splits text into chunks.
-- `appendRealtimeSpokenSubtitleDelta(delta)` appends Realtime assistant transcript deltas to `realtimeSpokenSubtitleBuffer` when `spokenSubtitlesActive` is true, then rebuilds the stable pending chunk list without rendering immediately.
-- `completeRealtimeSpokenSubtitle(transcript)` replaces the buffer with the sanitized final transcript, includes the trailing chunk, and lets the audio-paced queue display any remaining text.
+- `session.output_transcript.delta` appends text to `liveOutputTranscript`. When `liveTypedTurnPending`, audio output is off, or assistant subtitles are enabled, each update calls `showSubtitleText(liveOutputTranscript)` directly.
+- A completed backend text response can also call `showSubtitleText(answer)` for a typed turn or when audio output is off.
 - The cleanup targets phrases such as IMDb IDs, Wikidata IDs, TMDb IDs, TVDB IDs, `ID_*` fields, and entity/database ID labels. Entity cards and detail links carry those identifiers internally, so subtitles use names and titles, with visible years/subtitles when duplicate titles need disambiguation.
 - Inline numbered items such as `4. The Barefoot Contessa (1954)` are promoted to structural subtitle blocks before chunking.
 - Numbered list items are kept as separate chunks when practical so spoken-card highlighting can move from card to card.
@@ -1227,30 +1191,29 @@ Visibility rules:
 - Hidden after the queue is exhausted.
 - A new call to `showSubtitleText()` replaces any existing queue.
 - New conversation clears the current queue, cancels the timer, hides the overlay, and clears any spoken-card highlight.
-- Realtime voice-mode subtitle chunks do not render on transcript arrival. They start only after `output_audio_buffer.started`, advance from the audio-start timestamp using the estimated spoken-character pace, keep the last visible chunk while audio is still playing, and hide only after `output_audio_buffer.stopped` plus a short hold.
-- Realtime barge-in, a new typed Realtime turn, New conversation, or Realtime output cancellation clears the pending Realtime subtitle chunks and visible voice subtitle.
+- Live transcript deltas update the visible caption immediately; the queue timer still controls how long its current chunk stays visible. There is no `output_audio_buffer.started` clock gate on this path.
+- New conversation and Live output cancellation clear the current caption and timer.
 
 Known producers:
 
 - typed response success: displays returned assistant text
 - typed response failure: displays `Text response failed: ...`
-- Realtime voice response transcript deltas and final transcripts, only when `ENABLE_SPOKEN_SUBTITLES=true` or the current session URL override enables spoken subtitles
+- Live `session.output_transcript.delta` during a typed turn, while mouth output is off, or when assistant subtitles are enabled
 
 Voice-mode enablement:
 
 - `ENABLE_SPOKEN_SUBTITLES` defaults to false.
-- A page URL can override it for the next Realtime session with `?spokenSubtitles=1`, `?spokenSubtitles=0`, `?spoken_subtitles=1`, or `?spoken_subtitles=0`.
+- A page URL can override it for the next Live session with `?spokenSubtitles=1`, `?spokenSubtitles=0`, `?spoken_subtitles=1`, or `?spoken_subtitles=0`.
 - The App Menu **Assistant subtitles** toggle writes the camelCase URL override.
 - The browser forwards the override to `/session` as `spoken_subtitles=0` or `1`.
 - `/session` returns `X-Spoken-Subtitles`; the browser stores the value in `spokenSubtitlesActive`.
-- When a Realtime `response.created` event arrives, the browser clears the previous Realtime subtitle buffer and, if spoken subtitles are active, hides any previous visible assistant subtitle before the new answer begins.
-- `output_audio_buffer.started` switches `realtimeSpokenSubtitlePlaying` on and starts scheduling chunks from the audio clock. `output_audio_buffer.stopped` switches it off, flushes the final chunk if needed, and then hides the overlay after the hold time.
+- The Live output transcript path displays captions as text arrives. The optional setting adds captions to spoken turns when audio output is on; typed turns and mouth-off turns show captions regardless of this setting.
 
 ## User Transcript Subtitle Lane
 
 Element: `#userSubtitleOverlay`
 
-Purpose: shows the completed Realtime voice input transcript as a temporary top user subtitle lane. It is distinct from the assistant-only `#subtitleOverlay`.
+Purpose: shows the accumulating Live voice input transcript as a temporary top user subtitle lane. It is distinct from the assistant-only `#subtitleOverlay`.
 
 Visual:
 
@@ -1269,9 +1232,9 @@ Default state:
 
 Input:
 
-- `conversation.item.input_audio_transcription.completed` stores non-empty text in `lastUserTranscript`.
-- The same event calls `showUserSubtitleText(lastUserTranscript)` when `userTranscriptSubtitlesActive` is true.
-- The lane normalizes whitespace but otherwise shows what the transcription returned.
+- Each `session.input_transcript.delta` appends to `liveInputTranscript`, updates `lastUserTranscript`, and calls `showUserSubtitleText(liveInputTranscript)`.
+- The lane appears only when `userTranscriptSubtitlesEnabled()` is true. It normalizes whitespace but otherwise shows the accumulated transcript.
+- After 900ms without another delta, the browser saves the complete transcript to retained context and clears the accumulation buffer.
 
 Duration rule:
 
@@ -1282,7 +1245,7 @@ duration = max(3500ms, min(9000ms, text.length * 55ms))
 Voice-mode enablement:
 
 - `ENABLE_USER_TRANSCRIPT_SUBTITLES` defaults to false.
-- A page URL can override it for the next Realtime session with `?userTranscriptSubtitles=1`, `?userTranscriptSubtitles=0`, `?user_transcript_subtitles=1`, or `?user_transcript_subtitles=0`.
+- A page URL can override it for the next Live session with `?userTranscriptSubtitles=1`, `?userTranscriptSubtitles=0`, `?user_transcript_subtitles=1`, or `?user_transcript_subtitles=0`.
 - The App Menu **User transcript lane** toggle writes the camelCase URL override.
 - The browser forwards the override to `/session` as `user_transcript_subtitles=0` or `1`.
 - `/session` returns `X-User-Transcript-Subtitles`; the browser stores the value in `userTranscriptSubtitlesActive`.
@@ -1469,7 +1432,7 @@ Visibility:
 
 Runtime behavior:
 
-- When a remote track arrives, `remoteAudio.srcObject` is set to the first remote stream.
+- When a remote track arrives, `remoteAudio.srcObject` is set to the first remote stream and `remoteAudio.muted` is set from `speakerOutputEnabled`.
 - Diagnostics are logged for audio element events such as `play`, `playing`, `pause`, `waiting`, `stalled`, `error`, and related states.
 
 ## Hidden Log Element
@@ -1626,7 +1589,7 @@ Single-key shortcuts (VOICE-AGENT-087) drive the main controls from a physical k
 | Key | Control | Action |
 | --- | --- | --- |
 | `T` | Start / Stop | Toggles the Realtime session. Presses Stop when a session is running, Start otherwise. |
-| `M` | Microphone toggle | In a session: mute / unmute. Idle: starts / sends idle dictation (same as clicking the mic button). |
+| `M` | Microphone toggle | In a session: close / open microphone input. Idle: starts a Live voice conversation. |
 | `L` | Look | Opens (or closes) the photo source menu. |
 | `N` | New conversation | Clears the UI and retained context (only while the New conversation button is visible). |
 | `⌫` Backspace | History back | Steps back through the result history (browser-style). With an image fullscreen it closes the viewer instead (VOICE-AGENT-138). |
@@ -1648,7 +1611,7 @@ Guards (a keypress is ignored when any hold). Since VOICE-AGENT-138 the first th
 Visual affordances:
 
 - Each main button carries a small `<kbd class="keyHint">` badge in its bottom-right corner showing its key. **The badges are hidden by request** (`.keyHint { display: none }` in `styles.css`): the shortcuts are no longer advertised in the UI, but the keydown handlers are untouched so every shortcut still works. The `<kbd>` markup and its styling remain in place; flip `display` back to `inline-flex` to restore the reminders. (Badges are also `pointer-events: none` so they never block a click.)
-- Toggling the mic, opening Look, toggling the session, or starting a new conversation shows a floating status toast (`#shortcutToast`, `role="status"`, `aria-live="polite"`) pinned to the top-right corner. It auto-dismisses after ~1.5s, clears its text when hidden (so assistive tech does not re-read stale content), and respects `prefers-reduced-motion`. The top-right position clears the top-centre spoken-question overlay and the bottom-centre assistant subtitle overlay. The mic toast reads the toggle's new `aria-pressed` state during a session, and labels by intent (`Listening…` / `Dictation sent`) when idle, because idle dictation starts asynchronously.
+- Toggling the mic, opening Look, toggling the session, or starting a new conversation shows a floating status toast (`#shortcutToast`, `role="status"`, `aria-live="polite"`) pinned to the top-right corner. It auto-dismisses after ~1.5s, clears its text when hidden (so assistive tech does not re-read stale content), and respects `prefers-reduced-motion`. The top-right position clears the top-centre spoken-question overlay and the bottom-centre assistant subtitle overlay.
 
 `showToast(label, icon)` in `app/static/app.js` is the reusable entry point; the shortcut handler and any future caller can surface a transient status the same way.
 
@@ -1691,7 +1654,7 @@ Visual affordances:
 ## Implementation Notes For Future Changes
 
 - `updateSessionButtons()` is the single source of truth for Start/Stop visibility and disabled state, and it refreshes the microphone toggle.
-- When `sessionRunning` is false, `#microphoneToggleButton` belongs to the idle dictation flow, not the Realtime microphone track.
+- When `sessionRunning` is false, `#microphoneToggleButton` starts a Live voice conversation. A typed question instead starts a Live conversation with the microphone closed.
 - The Look button has no state function: it is an action button, and the only Look state that exists is `lookAttachedImage` (rendered by `renderLookAttachment()`) and `lookMenuOpen`.
 - `releaseLookAttachment()` is the only place that revokes the attached photo's object URL; anything that drops the attachment must go through it.
 - `confirmLookCapture()` owns the one decision of which path a photo takes; `sendLookVoiceTurn()` owns the voice turn end to end (interrupt, search, render, inject, ask for a response). `lookVoiceTurnBlock()` is the whitelist of what the voice model may read of a picture turn, and `fitLookVoiceTurnBlock()` the only place the clues are allowed to be trimmed.

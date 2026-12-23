@@ -101,6 +101,8 @@ h1 {
   align-items: end;
   gap: 10px;
   flex-wrap: wrap;
+  width: min(100%, 980px);
+  margin-inline: auto;
 }
 
 .sessionButtonSlot {
@@ -115,6 +117,7 @@ h1 {
   width: 100%;
 }
 
+.speakerButtonSlot,
 .microphoneButtonSlot,
 .lookButtonSlot {
   display: grid;
@@ -217,6 +220,7 @@ h1 {
   }
 }
 
+.speakerToggleButton,
 .microphoneToggleButton,
 .lookToggleButton {
   width: 52px;
@@ -261,12 +265,35 @@ button {
 #stopButton {
   min-width: 52px;
   padding: 0;
-  font-size: 1.2rem;
+  display: inline-grid;
+  place-items: center;
+}
+
+#startButton[hidden],
+#stopButton[hidden] {
+  display: none;
+}
+
+#startButton {
+  background: #303843;
+}
+
+#stopButton {
+  background: #754145;
+}
+
+.sessionPowerIcon {
+  width: 23px;
+  height: 23px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
 }
 
 /* ---------------------------------------------------------------------------------------------
-   The three glyph controls: mouth (Talk / Mute), ear (mic open / closed), eye (Look).
-   VOICE-AGENT-182, sized from measurement rather than by eye.
+   The three glyph controls: mouth (audio output), ear (mic open / closed), eye (Look).
+   Sized from VOICE-AGENT-182's emoji measurements.
 
    The buttons are 52 x 42 px in every viewport, so HEIGHT is the binding constraint, and the
    three emoji are nothing like each other in shape. Measured ink at one font-size, Segoe UI
@@ -286,8 +313,7 @@ button {
    The lift constants come from the Windows emoji font. Apple's metrics differ, so the direction
    holds on iPhone but the magnitude is approximate; re-measure there before tuning further.
    --------------------------------------------------------------------------------------------- */
-.startMicIcon,
-.stopMicIcon,
+.speakerStateIcon,
 .microphoneStateIcon,
 .lookStateIcon {
   position: relative;
@@ -298,9 +324,8 @@ button {
   line-height: 1;
 }
 
-.startMicIconMouth,
-.stopMicIconMouth,
 .microphoneStateEar,
+.speakerStateMouth,
 .lookStateEye {
   grid-area: 1 / 1;
   font-size: 1.8rem;
@@ -308,8 +333,7 @@ button {
 
 /* The mouth is the worst offender: its ink sits 0.135em below the centre of its line box, which
    is 3.9 px at this size and plainly visible once the glyph is this large. */
-.startMicIconMouth,
-.stopMicIconMouth {
+.speakerStateMouth {
   transform: translateY(-0.135em);
 }
 
@@ -318,16 +342,12 @@ button {
   transform: translateY(-0.065em);
 }
 
-.startMicIconMouth {
-  opacity: 0.72;
-}
-
 /* The cross is a corner badge, not a second full-size glyph. That is what lets the glyph under it
    stay centred horizontally AND vertically: the old composition pushed the mouth down-left to
    make room, so it was never centred, and a cross grown in step with the glyph starts to leave
    the button past this size. 1.08rem is 0.6 of the glyph, and the -11 px folds in the badge's own
    optical lift (-10 px of position, -1 px of ink offset). */
-.startMicIconCross,
+.speakerStateCross,
 .microphoneStateCross {
   grid-area: 1 / 1;
   font-size: 1.08rem;
@@ -335,8 +355,17 @@ button {
   filter: drop-shadow(0 1px 2px rgb(0 0 0 / 70%));
 }
 
+.speakerStateCross,
 .microphoneStateCross {
   display: none;
+}
+
+.speakerToggleButton.isClosed .speakerStateMouth {
+  opacity: 0.58;
+}
+
+.speakerToggleButton.isClosed .speakerStateCross {
+  display: block;
 }
 
 .microphoneToggleButton.isClosed .microphoneStateEar {
@@ -395,6 +424,7 @@ button[hidden] {
   border: 1px solid var(--border);
 }
 
+.iconButton.speakerToggleButton,
 .iconButton.microphoneToggleButton,
 .iconButton.lookToggleButton {
   width: 52px;
@@ -462,6 +492,7 @@ button:disabled {
 .status {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
   color: var(--text-secondary);
 }
@@ -2447,6 +2478,44 @@ button.detailVisualCard:hover {
 
   .launchSplashName {
     font-size: 3.2rem;
+  }
+}
+
+/* A compact conversation dock keeps all four audio and picture actions visible beside the
+   composer on a phone. Results remain in the same panel, below the dock. */
+@media (max-width: 640px) {
+  .panel {
+    border-radius: 22px;
+  }
+
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px 8px;
+    justify-items: center;
+  }
+
+  #appMenuButton { grid-area: 1 / 1; }
+  #historyBackButton { grid-area: 1 / 2; }
+  #historyForwardButton { grid-area: 1 / 3; }
+  #newConversationButton { grid-area: 1 / 4; }
+  .sessionButtonSlot { grid-area: 2 / 1; }
+  .speakerButtonSlot { grid-area: 2 / 2; }
+  .microphoneButtonSlot { grid-area: 2 / 3; }
+  .lookButtonSlot { grid-area: 2 / 4; }
+  .questionComposer {
+    grid-area: 3 / 1 / 4 / -1;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .questionInput {
+    border-radius: 22px;
+    padding-inline: 16px;
+  }
+
+  .appHeader {
+    text-align: center;
   }
 }
 

@@ -1,36 +1,36 @@
-# Realtime 2 WebRTC Voice Text2SQL Agent
+# GPT Live Voice and Text2SQL Agent
 
-Small FastAPI web app that connects a browser microphone to the OpenAI Realtime API with WebRTC, uses `OPENAI_REALTIME_MODEL` for spoken interaction, and forwards cinema/TV database questions to a FastAPI/FastMCP text2sql API.
+FastAPI web app that connects voice and typed conversation to GPT Live 1.2 over WebRTC and forwards cinema and TV database questions to the FastAPI text2sql API.
 
-The app serves a minimal web UI on port `3000`. The browser creates an `RTCPeerConnection`, sends microphone audio to the model, plays model audio output, and opens an `oai-events` data channel for Realtime events and function calls.
+The app serves a phone-like UI on port `3000`. The browser creates an `RTCPeerConnection` for optional microphone input and model audio output. Its `oai-events` data channel carries Live transcripts and delegated tool calls. The ear and mouth controls independently turn audio input and playback on or off; typed turns use the same Live conversation.
 
 ## Features
 
-- OpenAI Realtime WebRTC call setup with `OPENAI_REALTIME_MODEL`, defaulting to `gpt-realtime-2.1`.
+- GPT Live WebRTC session setup with `OPENAI_LIVE_MODEL`, defaulting to `gpt-live-1.2`, and a Responses delegation backend using `OPENAI_TEXT_MODEL`.
 - Server-side `/session` endpoint using `OPENAI_API_KEY`.
-- Multipart call creation against `https://api.openai.com/v1/realtime/calls` with string fields named `sdp` and `session`.
+- JSON session creation against `https://api.openai.com/v1/live/sessions`, returning the answer SDP to the browser.
 - Browser microphone input and model audio output through `RTCPeerConnection`.
-- `oai-events` data channel for Realtime event handling.
+- `oai-events` data channel for Live events and delegated Responses function calls.
 - Function tools named `query_text2sql` plus dedicated entity detail tools.
 - Text2sql result cards with infinite-scroll pagination and click-through entity detail pages.
 - Compact result-display mode that hides the app title and agent status while search results or entity pages are visible, leaving a one-row control header above the results panel.
 - Edge-to-edge iOS landscape layout for short viewports, including `viewport-fit=cover`, so the result UI uses the full available screen height without an outer app margin.
-- Text question input beside Start/Stop for mixed voice/text turns. `Enter` submits and `Shift+Enter` inserts a new line.
+- Text question input in the conversation dock for mixed voice/text turns. `Enter` submits and `Shift+Enter` inserts a new line.
 - Picture questions through the Look button: take a photo, choose one from the library, or drag one from the desktop onto the page. The photo is resized in the browser and deposited on the text2SQL API, where a vision model reads it and names what it points at with the clues that support it; the answer comes from the catalogue, never from a guess.
 - Attaching a photo does not ask anything. It files the image and hands the screen back, and the question goes out with the next thing submitted: the arrow, `Enter`, or, in a spoken session, the next sentence said out loud.
 - A photo attached **during a spoken session** keeps the session alive and is answered out loud, clues included. The agent is never shown the image: it speaks from what was read and what the catalogue returned.
 - **Brief me** button (🧠) on every record page: one press asks what matters about the record (standing, recognition, influence), written by `POST /brief` from the record's detail and Wikipedia content. Read aloud during a voice session, shown as subtitles otherwise, and kept on the page as **The essentials**.
 - Back and Forward buttons beside the text input for navigating previously displayed result and detail pages.
 - PNG app icon configured for browser tabs, web app metadata, and iPhone Add to Home Screen.
-- Server-side Realtime voice selection through `AGENT_VOICE`.
-- Burger menu with Settings and About screens, subtitle URL override controls, reserved language/voice slots, and full About credits/attribution (publisher, data sources, powered-by row, OpenAI Realtime, the vision model that reads a photo, and TMDb/IMDb/Wikipedia/Wikidata legal notices).
+- Server-side Live voice selection through `AGENT_VOICE`.
+- Burger menu with Settings and About screens, subtitle URL override controls, reserved language/voice slots, and full About credits/attribution (publisher, data sources, powered-by row, OpenAI GPT Live, the vision model that reads a photo, and TMDb/IMDb/Wikipedia/Wikidata legal notices).
 - Cold-load splash screen with a localized hook line, the `You talkin' to me?` title, skip support, and a handoff into the launch showcase.
 - Rolling retained context in `localStorage` so reconnects can continue with prior user requests and tool results during the current page lifetime.
-- Web Worker keepalive on the `oai-events` data channel to keep ICE/NAT alive during silent periods, including in unfocused windows.
+- Connection monitoring and reconnect handling for dropped WebRTC sessions.
 - Disconnect watchdog with self-heal check that avoids tearing down sessions that recover on their own.
 - Multi-attempt reconnect (up to 5) that resumes from retained context.
 - New conversation button that clears the screen and retained context, and stops any current spoken or text answer.
-- Interruptible assistant speech with the microphone kept open while audio is playing.
+- Full-duplex conversation with independent microphone and speaker controls.
 - Client diagnostics written to `logs/client-YYYYMMDD.log`.
 - Docker deployment support behind Nginx at `/voice-agent/`.
 
@@ -38,12 +38,12 @@ The app serves a minimal web UI on port `3000`. The browser creates an `RTCPeerC
 
 ```text
 app/
-  main.py                 FastAPI app, Realtime session endpoint, text2sql proxy
+  main.py                 FastAPI app, Live session endpoint, text2sql proxy
   __main__.py             `python -m app` launcher with command-line overrides
   lexicons.json           Transcription vocabulary and the word lists used by the guards
   static/
     index.html            Minimal UI
-    app.js                WebRTC client, Realtime event loop, tool handling
+    app.js                WebRTC client, Live event loop, tool handling
     styles.css            UI and result-card styling
     icons/                App icon, TMDb logo, technology logos of the About screen
     souls/                Persona portraits (.webp) and spoken intros (.mp3)
@@ -74,7 +74,7 @@ Create `.env` from `.env.example`:
 ```text
 OPENAI_API_KEY=sk-your-key-here
 OPENAI_TEXT_MODEL=gpt-6-sol
-OPENAI_REALTIME_MODEL=gpt-realtime-2.1
+OPENAI_LIVE_MODEL=gpt-live-1.2
 OPENAI_TRANSCRIPTION_MODEL=gpt-transcribe
 DEEP_ANSWER_MODEL=gpt-6-sol
 DEEP_ANSWER_REASONING_EFFORT=none
@@ -144,40 +144,14 @@ For microphone testing, Chrome or Edge on localhost is usually the most reliable
 
 Apple Watch browsers do not expose the same browser microphone/WebRTC capture path required by the voice Start button. On watchOS, use typed questions in the text box, or use voice from iPhone Safari.
 
-## Realtime Session Flow
+## GPT Live Session Flow
 
-1. The browser asks for microphone access with `navigator.mediaDevices.getUserMedia`.
-2. The browser creates an `RTCPeerConnection`.
-3. The microphone track is added to the peer connection.
-4. The browser creates an SDP offer.
-5. The browser posts the SDP offer to local `/session`.
-6. FastAPI posts multipart form data to OpenAI:
-
-```text
-POST https://api.openai.com/v1/realtime/calls
-Authorization: Bearer $OPENAI_API_KEY
-Content-Type: multipart/form-data; boundary=...
-
-field: sdp      browser SDP offer as text
-field: session  JSON Realtime session config as text
-```
-
-7. OpenAI returns an SDP answer.
-8. The browser sets the SDP answer as the remote description.
-9. Realtime events and tool calls are exchanged over the `oai-events` data channel.
-
-### Holding line: the app says it is working before a long wait
-
-A background question used to leave **16 to 24 seconds of total silence**. Two causes stacked: the verbose payload has to arrive before the model can say anything, and the forced verbose re-fetch cancels the server's auto-response (so the model answers from fresh grounding rather than stale context), which removed the one thing that was covering its own loading time. A silence that long does not read as waiting, it reads as a crash, and the answer that eventually arrives lands as a surprise rather than a relief.
-
-The browser now arms a short spoken line when a wait starts, and cancels it if the wait ends first:
-
-- **900 ms** after the forced verbose re-fetch, since the auto-response has just been cancelled and nothing else will speak.
-- **2500 ms** into any ordinary tool call, since the model often speaks its own filler in the first second. The line checks for an active response before speaking and stays quiet if one exists, so the two never overlap.
-
-It is an **out-of-band response** (`conversation: "none"` on `response.create`): spoken but never written into the conversation, so the model cannot later read it back as an answer it already gave. Its instructions cap it at one short sentence in the user's language, with no data in it. Logged as `holding_line` (or `holding_line_skipped`) in `logs/client.log`, which is how you measure whether a turn was covered.
-
-Because a holding line may still be speaking when the grounding is ready, the follow-up `response.create` goes through the deferring helper (fire now if the slot is free, otherwise on `response.done`) instead of being sent blind and rejected.
+1. The browser creates an `RTCPeerConnection`, an audio transceiver, and the `oai-events` data channel. A typed first turn does not need microphone permission.
+2. The browser sends its SDP offer to local `POST /session`. FastAPI posts JSON containing `session` and `transport: {type: "webrtc", sdp}` to `POST https://api.openai.com/v1/live/sessions` with the OpenAI key.
+3. FastAPI extracts `transport.sdp` from the Live response and returns it as `application/sdp`. The browser applies it as the remote description and waits for `session.started`.
+4. GPT Live handles listening and speech. Its Responses delegation selects database tools. Function calls arrive in nested `response.event` / `response.output_item.done` events; the browser renders results and returns each output with `response.item.create`, then continues with `response.create`.
+5. Typed messages enter the same backend with a user `response.item.create`, followed by `response.create`. The mouth button can silence playback without ending this conversation. The ear button separately controls microphone capture.
+6. Ending a conversation sends `session.close`; the client waits for `session.closed` before releasing the connection, with a timeout if the transport fails.
 
 ## Agent Harness
 
@@ -187,14 +161,14 @@ The harness is split across the FastAPI backend and the browser client.
 
 Server-side harness:
 
-- `app/main.py::realtime_session_config()` creates the Realtime session definition: model, instructions, audio input/output settings, turn detection, tools, and `tool_choice`.
-- **Agent persona lives in soul files, and is swappable.** Both prompt builders (the Realtime `realtime_session_config()` and the `/text-chat` builder) are prefixed with `soul_instructions(soul)` = **the selected persona, then the non-negotiable core**. Only the *operational* instructions (which tool to call, id-hiding, recovery, disambiguation) stay in code.
+- `app/main.py::live_session_config()` creates the Live voice prompt, output voice, and Responses delegation configuration. The backend receives the existing operational prompt and tools from `realtime_session_config()`, which remains for historical bench coverage. The legacy Realtime audio-input, transcription, and turn-detection settings are not sent to Live.
+- **Agent persona lives in soul files, and is swappable.** The Live voice and delegation prompts and the `/text-chat` builder are prefixed with `soul_instructions(soul)` = **the selected persona, then the non-negotiable core**. Only the *operational* instructions (which tool to call, id-hiding, recovery, disambiguation) stay in code.
   - `souls/_core.md` — the **core**, injected with **every** persona: factual grounding, staying on the subject on screen, how another film may be cited (comparison only, never as a closing suggestion), and the grounded-recommendation rule (recommend only from the active title's `similar` / `recommendations` / `like` lists). Persona files must never restate, soften, or override these.
   - `SOUL.md` (repo root) — the **`default` persona**: character only.
   - `souls/<slug>.md` — the alternates. Shipped: `video-store` (a candid viewing judgment with concrete reasons), `scholar` (an interpretation, supporting detail and its effect), `chatterbox` (an expansive enthusiast who develops several connected angles; originally introduced for barge-in tests). The `default` persona keeps its historical instructions unchanged.
   - **Selection**, in order: `?soul=<slug>` on the page URL (the browser forwards it to `/session` for voice and in the `/text-chat` payload for text) → the `AGENT_SOUL` env default → `default`. An unknown or malformed slug falls back to the default instead of failing the turn; slugs only ever look up an already-loaded persona, so a path is never built from user input. `GET /souls` lists what this build can serve. The persona chosen in Settings (VOICE-AGENT-215, `localStorage` key `voiceAgent.soul`) sits above `?soul=` itself, because the installed Edge app ignores the URL of its shortcuts.
   - Persona intros (`app/static/souls/<slug>.mp3`) are recorded from each persona's `intro:` front-matter line by `uv run tools/generate-soul-intros.py` (`--force` to re-record); re-run it after changing an `intro:` or `voice:` line.
-  - A soul file may carry optional front matter with `name` (label shown by `GET /souls` and in logs), `brevity` (`concise` by default, or `expansive` — the one dial a persona may turn: it overrides the per-surface length delta, "Keep spoken answers concise" / "You reply as concise text") and `voice` (the Realtime voice this character speaks with).
+  - A soul file may carry optional front matter with `name` (label shown by `GET /souls` and in logs), `brevity` (`concise` by default, or `expansive` — the one dial a persona may turn: it overrides the per-surface length delta, "Keep spoken answers concise" / "You reply as concise text") and `voice` (the Live voice this character speaks with).
   - **Alternative response lengths (VOICE-AGENT-258):** open questions normally develop 3-5 sentences for `video-store`, 4-7 for `scholar`, 12-18 for `chatterbox`, when there is enough material. A narrow fact, confirmation or explicit request for brevity stays direct. `Brief me` targets 3-5 / 4-7 / 8-12 sentences respectively; deep answers 6-9 / 8-12 / 16-24. These are guidance, not quotas: sparse material and narrower questions shorten them. A simple displayed list stays an orientation, without row recitation or filler. Operational rules no longer reset these three profiles to concision after a deep dive. Other/custom profiles keep the historical `brevity` behavior.
   - **Default regression:** `tools/persona-default-baseline.json` pins the pre-change default/core file bytes and the fully assembled default instructions for ten voice/text/brief/deep variants, with the date fixed. Run `uv run --no-project --with-requirements requirements.txt python -B tools/check-personas.py`. Do not regenerate the fixture merely to make a check pass. The checker also defines ten paired EN/FR evaluation scenarios. Optional `--live <output.json>` runs eight paid composer requests on a fictional fixed record (no database queries); this compares generated prose, not audio delivery or interruption behavior. Add `--live-cases fact,short` for factual/explicit-brevity checks (16 requests), or `--live-cases all` to run all ten EN/FR pairs across the four personas (80 requests).
   - **Explicit questions about the assistant (VOICE-AGENT-259):** all four profiles can introduce themselves, explain their response style or describe their general information basis. Examples: `Who are you?`, `How do you answer my questions?`, `What do you rely on to answer?`; French equivalents and combined requests are supported. The displayed profile name is supplied explicitly. A narrow per-turn presentation prompt may name the application's reference sources (TMDb, IMDb, Wikidata and Wikipedia where available), without claiming that each answer used them all or that a website was just visited. Ordinary cinema prompts and `souls/_core.md` remain unchanged.
@@ -202,10 +176,10 @@ Server-side harness:
   - **Assistant-about verification:** `uv run --no-project --with-requirements requirements.txt python -B tools/check-agent-about.py` checks EN/FR routing, no cinema calls, profile identity, response-scoped permissions and deferred voice delivery. Optional `--live <output.json>` compares eight generated answers using the existing key. `uv run --no-project --with-requirements requirements.txt python -B tools/check-agent-about-realtime.py` runs eight paid Realtime sessions in EN/FR, verifies `describe_agent`, delivers the presentation and checks that the next film request uses `query_text2sql` again (no database call is executed). An optional first positional argument saves that comparison; a second selects `identity`, `style`, `sources` or `combined` (the default). These smoke checks use text input/output; they do not test ASR, audio delivery or the browser.
   - **One character = one file.** The persona file carries the prose, the `voice`, and — inside its HTML comment, so it is stripped before injection — the *avatar subject description* used to generate `app/static/souls/<slug>.webp`. Prose, voice and face therefore cannot drift apart. The shared image style lock and the generation notes live in `souls/_avatars.md`. Files under `souls/` whose name starts with `_` are never selectable as personas.
   - Files are loaded **once at import** (like `VERSION`), so any edit takes effect on restart; bump `VERSION` (PATCH) with it. The `Dockerfile` must keep copying `SOUL.md` **and** `souls/` into the image: without them the loaders fall back to an empty string and the agent silently runs on the operational prompt alone.
-  - Which character answered is recorded in the log: `session_persona` once per Realtime session (`soul`, `brevity`, `voice`), and a `soul` field on each `/text-chat` `user_transcript` entry.
+  - Which character answered is recorded in the log: `session_persona` once per Live session (`soul`, `brevity`, `voice`), and a `soul` field on each `/text-chat` `user_transcript` entry.
   - **On screen**, the active persona's portrait appears as a circular badge in the bottom-left corner **while the agent speaks** (VOICE-AGENT-121). The browser resolves it once per page load from `GET /souls` and preloads only that portrait. See `UI.md` › *Persona Badge* for the visibility and caption-collision rules.
 - **The agent is told today's date, in two places.** Without it the model has no clock and dates every record from its own training: it called an episode broadcast three days earlier "an upcoming air date".
-  - `current_date_instructions()` is appended to both prompt builders (Realtime and `/text-chat`): the date, the zone, and the rule — a date on or before today has happened, speak of it in the past; a later date has not.
+  - `current_date_instructions()` is appended to the Live delegation prompt and `/text-chat` prompt: the date, the zone, and the rule — a date on or before today has happened, speak of it in the past; a later date has not.
   - `current_date_line()` is also prepended to the `/text-chat` **input**, one line above the conversation context and the tool result. This second placement is not redundant: with the date only in the instructions (last of several thousand words of operational prose) the model was measured still answering "episode 5" and filing an episode broadcast three days earlier under "still to come". It never compared the dates because the clock was nowhere near the facts. Put at the head of the input, it is read at the moment the dates are.
   - Both are recomputed per request (per session on the voice path), so the date never goes stale. The zone comes from `AGENT_TIMEZONE` (default `Europe/Paris`), stated explicitly in the prompt because "did it air last night" is asked in a local day, not in UTC; an unknown zone falls back to UTC rather than failing the turn.
   - Both also carry a **precedence rule** (`DATE_PRECEDENCE_RULE`): when a date and a row label disagree, the date wins. A row returned as the *latest* or *last* one but dated after today has not happened, so the agent names the most recent record dated strictly before today, or says it has none. A record dated **today** is described as coming out or airing today, never as the last one that already aired: HBO airs on Sunday evening US time, which is Monday morning in Paris, so an episode dated today has usually not been seen when the question is asked. The rule also forbids saying the contradiction out loud ("its air date is August 9, which is in the future compared with today"), which the agent was measured doing while presenting that same episode as aired: narrating the conflict tells the user the app knows it is wrong and is answering anyway.
@@ -214,11 +188,11 @@ Server-side harness:
   - **Both paths carry the verdicts, only one carries the line.** `_with_date_guardrail()` (line + verdicts) runs on the voice tool endpoints; `_with_date_status()` (verdicts only) runs inside `execute_text_tool()`, since the text path already prepends the line to its input. The split exists because the precedence rule *states* that every record carries `_date_status`: shipping that sentence on a path where the field is absent would make the prompt lie about its own payload, and the model would fall through to the "say nothing about timing" clause for no reason.
   - Note the asymmetry with the SQL side: the upstream API needs no notion of today (MySQL has `CURDATE()`, and "recently" is generated as an `ORDER BY`, not a date filter). This is the agent's clock, not the query's.
 - `app/main.py::detail_tool_definitions()` creates the dedicated entity detail tool schemas from `DETAIL_ENTITY_CONFIG`.
-- `POST /session` receives the browser SDP offer, combines it with the Realtime session config, calls `https://api.openai.com/v1/realtime/calls`, and returns the OpenAI SDP answer.
+- `POST /session` receives the browser SDP offer, creates the Live session with `POST https://api.openai.com/v1/live/sessions`, and returns `transport.sdp` as an SDP answer. The Live session ID is exposed in `X-OpenAI-Call-ID`.
 - `POST /tool/text2sql` adapts `query_text2sql` tool calls to the upstream text2sql API.
 - `GET /tool/detail/{entity}/{id}?ui_language=...` adapts dedicated detail tool calls to the upstream entity detail API.
-- `POST /deep-answer` answers a deep-dive voice question from the full record (VOICE-AGENT-197). Voice mode sends every tool result through the WebRTC data channel, which the app caps at 16 KB (VOICE-AGENT-109), and a deep dive needs exactly the material that does not fit: 31 KB on a movement page, up to 259 KB on a series. So when `shouldUseVerboseDetail()` classifies the question as a deep dive, the browser asks this endpoint instead of trimming. The server re-fetches the detail, drops media lists, caps long lists at 25 rows, keeps the Wikipedia sections that can carry an answer (link and citation sections left out, the rest ranked by the question, 60 000 characters at most), and has the composer model write the answer in the persona's voice: `DEEP_ANSWER_MODEL` (default `gpt-6-sol`) at `DEEP_ANSWER_REASONING_EFFORT` (default `none`; `default` sends no reasoning setting), deliberately separate from the text chat's `OPENAI_TEXT_MODEL` because this latency adds to a voice turn. Only that text, inside a small detail payload as `deep_answer`, reaches the Realtime model, which `DEEP_ANSWER_VOICE_INSTRUCTIONS` tells to speak it without adding facts. Both voice entry points use it: a detail tool call and the forced verbose re-fetch. Any failure (error, empty text, 20 s timeout) falls back to the trimmed payload. Add `?deepAnswer=off` to the page URL to compare with the old path. Bench of 2026-10-03 (four questions, movement, series in French, person, film; two rounds; same material): `gpt-6-sol` at its default effort 5.4 s mean; with reasoning off, `gpt-6-sol` at `none` 3.75 s and `gpt-6-luna` at `low` 3.84 s over 12 calls each. The gain is in the effort, not the model, and at equal speed Sol gives the cleaner answer: Luna described its own source in 2 answers of 12 and used markdown in 4, Sol in none. Logs: `deep_answer_requested`, `deep_answer_success` (server side, with latency, input size and the composed text, to compare with the spoken `assistant_transcript`), `deep_answer_delivered`, `deep_answer_error`, `deep_answer_fallback`. Text mode does not use it: `/text-chat` already reads on the server.
-- `ask_about_record` is the voice model's own door to `/deep-answer` (VOICE-AGENT-198). The word-list trigger above misses questions it has no words for: asked three times about Melisandre's role in Game of Thrones, the app answered that her role was not described, while the record said it plainly in a section the compact payload had cut. So the Realtime session carries one more tool, `ask_about_record(question, detail_tool?, detail_args?)`, and `ASK_ABOUT_RECORD_INSTRUCTIONS` tells the model to call it whenever a question asks for something inside a record that the compact detail does not state, and never to say something is missing before calling it. The browser picks the record (the one the model names, else the page on screen, else the last detail it fetched), calls `/deep-answer` and returns `deep_answer`, without repainting. The word-list path stays, so obvious deep dives still take one step. Logs: `tool_call_start` (with `target_source`), `tool_call_success`, `deep_answer_delivered` / `deep_answer_fallback` with `source: "ask_tool"`. Voice only.
+- `POST /deep-answer` answers a deep-dive voice question from the full record (VOICE-AGENT-197). Voice mode sends every tool result through the WebRTC data channel, which the app caps at 16 KB (VOICE-AGENT-109), and a deep dive needs exactly the material that does not fit: 31 KB on a movement page, up to 259 KB on a series. So when `shouldUseVerboseDetail()` classifies the question as a deep dive, the browser asks this endpoint instead of trimming. The server re-fetches the detail, drops media lists, caps long lists at 25 rows, keeps the Wikipedia sections that can carry an answer (link and citation sections left out, the rest ranked by the question, 60 000 characters at most), and has the composer model write the answer in the persona's voice: `DEEP_ANSWER_MODEL` (default `gpt-6-sol`) at `DEEP_ANSWER_REASONING_EFFORT` (default `none`; `default` sends no reasoning setting), deliberately separate from the text chat's `OPENAI_TEXT_MODEL` because this latency adds to a voice turn. Only that text, inside a small detail payload as `deep_answer`, reaches the Live conversation, whose backend instructions say to speak it without adding facts. Both voice entry points use it: a detail tool call and the forced verbose re-fetch. Any failure (error, empty text, 20 s timeout) falls back to the trimmed payload. Add `?deepAnswer=off` to the page URL to compare with the old path. Bench of 2026-10-03 (four questions, movement, series in French, person, film; two rounds; same material): `gpt-6-sol` at its default effort 5.4 s mean; with reasoning off, `gpt-6-sol` at `none` 3.75 s and `gpt-6-luna` at `low` 3.84 s over 12 calls each. The gain is in the effort, not the model, and at equal speed Sol gives the cleaner answer: Luna described its own source in 2 answers of 12 and used markdown in 4, Sol in none. Logs: `deep_answer_requested`, `deep_answer_success` (server side, with latency, input size and the composed text, to compare with the spoken `assistant_transcript`), `deep_answer_delivered`, `deep_answer_error`, `deep_answer_fallback`. Text mode does not use it: `/text-chat` already reads on the server.
+- `ask_about_record` is the voice model's own door to `/deep-answer` (VOICE-AGENT-198). The word-list trigger above misses questions it has no words for: asked three times about Melisandre's role in Game of Thrones, the app answered that her role was not described, while the record said it plainly in a section the compact payload had cut. So the Live delegation carries one more tool, `ask_about_record(question, detail_tool?, detail_args?)`, and `ASK_ABOUT_RECORD_INSTRUCTIONS` tells the model to call it whenever a question asks for something inside a record that the compact detail does not state, and never to say something is missing before calling it. The browser picks the record (the one the model names, else the page on screen, else the last detail it fetched), calls `/deep-answer` and returns `deep_answer`, without repainting. The word-list path stays, so obvious deep dives still take one step. Logs: `tool_call_start` (with `target_source`), `tool_call_success`, `deep_answer_delivered` / `deep_answer_fallback` with `source: "ask_tool"`. Voice only.
 - **The agent speaks as someone who knows, never about its material** (VOICE-AGENT-122). The core rule used to end with "if the data does not say it, say that you do not have it", and the model applied it literally: "the record", "the data I have here", "the compact Wikipedia background", in 22 % of the spoken answers logged since September. `souls/_core.md` now keeps the ban on inventing in *Grounding* and adds *Speaking as someone who knows*: first person, a forbidden vocabulary, a gap said in one human clause and followed by what is known, with three bad/good pairs. The same vocabulary, `meta_talk_terms` in `app/lexicons.json`, measures what still slips through: every answer is matched against it (voice in `app.js`, text chat, Brief me and deep answers in `main.py`) and a hit logs `meta_talk_detected` with its `source` and `terms`.
 - **A photo is recognised, not processed** (VOICE-AGENT-208). `VISION_TURN_INSTRUCTIONS` used to ask the model to "say what was read", and on 2026-10-09 it opened a Kubrick shelf with "The image was read as a DVD shelf... the catalogue matched...". The instruction now asks for the title first, a clue only as a natural observation, and one short question when two candidates remain; the pipeline words ("was read as", "vision model", "possible match") joined `meta_talk_terms`.
 - **Several tool calls in one model turn get one answer** (VOICE-AGENT-209). `response.done` hands the calls to `handleFunctionCall` as a batch: each output only marks the response as pending, and one `response.create` follows the last output. A batch logs `tool_output_batch` (`function_calls`, `response_requests`, `responses_sent`, expected 1).
@@ -233,53 +207,23 @@ Server-side harness:
 
 Browser-side harness:
 
-- `app/static/app.js::start()` creates the `RTCPeerConnection`, captures microphone audio, creates the `oai-events` data channel, attaches remote model audio, sends the SDP offer to `/session`, and installs reconnect handlers.
-- `app/static/app.js::handleServerEvent()` is the Realtime event loop. It tracks speech commits, transcripts, active responses, audio playback, response completion, errors, and function-call outputs.
-- `app/static/app.js::handleFunctionCall()` is the tool-dispatch loop. It deduplicates `call_id`, parses model arguments, calls the local tool adapter, renders the result in the UI, stores compact tool context, sends `function_call_output` back to Realtime, and asks the model to continue with `response.create`. Because the Realtime API allows only one active response at a time, if a response is already active when the tool output is ready (e.g. a "still loading" filler the model is speaking), the `response.create` is **deferred** (`pendingToolResponseRequest`) and fired when that response ends (`response.done`), instead of being dropped — the dropped-request case previously left `awaitingToolResponse` stuck true, muting the mic and wedging the session (VOICE-AGENT-094). A `scheduleToolResponseWatchdog()` timer is the final backstop: if the model never picks up a sent tool output within a few seconds, it clears the stuck state, un-mutes the mic, and re-triggers the response.
-- `app/static/app.js::sendEvent()` is the shared primitive for sending Realtime client events over the data channel.
+- `app/static/app.js::start()` creates the `RTCPeerConnection`, an audio transceiver and the `oai-events` data channel, attaches remote model audio, sends the SDP offer to `/session`, and installs reconnect handlers. It asks for microphone permission only when the ear is opened.
+- `app/static/app.js::handleServerEvent()` is the Live event loop. It tracks input and output transcripts, delegations, response completion, errors, and session closure. Delegated Responses events arrive inside `response.event`.
+- `app/static/app.js::handleFunctionCall()` dispatches delegated backend function calls. It deduplicates `call_id`, parses arguments, calls the local tool adapter, renders results, retains compact context, returns each output with `response.item.create`, and continues the backend with `response.create`.
+- `app/static/app.js::sendEvent()` is the shared primitive for sending Live client events over the data channel.
 - `app/static/app.js::addRetainedContext()`, `retainedContextText()`, and `seedRetainedContext()` maintain the compact context replay used after reconnects.
 
-In other words, the model does the planning and tool selection, while the browser owns the Realtime control loop and the FastAPI server owns privileged network calls and API keys.
+GPT Live handles conversation and speech, its Responses backend selects tools, the browser executes their local adapters, and FastAPI owns privileged network calls and API keys.
 
-## Realtime Session Config
+## GPT Live Session Config
 
-The server creates a session with:
+`app/main.py::live_session_config()` creates a GPT Live voice session and a Responses delegation backend. The Live model defaults to `gpt-live-1.2` (`OPENAI_LIVE_MODEL`). The backend defaults to `gpt-6-sol` (`OPENAI_TEXT_MODEL`), uses the existing grounded cinema/tool instructions and the same search, detail, and browser-action tools, and runs custom tool calls sequentially.
 
-- model: `OPENAI_REALTIME_MODEL`, default `gpt-realtime-2.1`
-- voice: the active persona's `voice:`, else `AGENT_VOICE`, else `ash` (see the precedence below)
-- input transcription: `gpt-transcribe` (`gpt-4o-transcribe` until 1.2.1; OpenAI shuts it off on 2027-02-26), **language auto-detected** between the `TRANSCRIPTION_LANGUAGES` hint (`en,fr` by default) and biased with a domain lexicon
-  - The session no longer pins the spoken language. Set `REALTIME_TRANSCRIPTION_LANGUAGE=en` (or any language code) to pin it again; leave it empty, the default, for auto-detection. Pinning is not neutral when the wrong language is spoken: a transcriber locked on English does not degrade, it returns a fluent and wrong English-shaped sentence, so a bilingual demo needs the empty value.
-  - The cinema vocabulary lives in [app/lexicons.json](app/lexicons.json) (`asr_prompt_intro`, `asr_domain_terms`, `asr_proper_nouns`). On `gpt-transcribe` the `prompt` carries only the framing sentences and the terms go in the dedicated `keywords` field; pointing `OPENAI_TRANSCRIPTION_MODEL` back at a `gpt-4o-*` or `whisper` model restores the old shape, every term inside the `prompt`, since those models refuse `keywords` and `languages`. The 2026-10-02 bench behind the change (111 clips cut from the recorded videos, four arms) is in LLM-TASKS-009 of the Nestor backlog. Without it the transcriber hears "back surface" for "box office" and "the titan song list" for "Sight and Sound". Edit `asr_proper_nouns` before a demo or a shoot to add the names that will actually be spoken; keep the list short, since an over-long prompt makes the transcriber hallucinate the terms it was primed with. The same lexicon is sent with the `/transcribe` dictation upload.
-- input noise reduction: `near_field` (server-side, applied before turn detection/transcription; suppresses room noise and the assistant's own echo that the browser `echoCancellation` was letting through as phantom user turns)
-- turn detection: **`semantic_vad`, eagerness `low`** since 1.2.9 (VOICE-AGENT-194): the turn ends when the sentence sounds finished, not after 700 ms of silence, so a riddle said with pauses is no longer cut in pieces (6 voice turns out of 11 on 2026-10-05). `low` waits up to 8 s for the speaker to go on. Set by `REALTIME_TURN_DETECTION` (`semantic_vad` | `server_vad`) and `REALTIME_VAD_EAGERNESS` (`low` | `medium` | `high` | `auto`); the fourth startup banner line prints the effective mode and its source, and `REALTIME_TURN_DETECTION=server_vad` reverts on restart to the previous setting: server VAD (threshold 0.5, `prefix_padding_ms` 800, `silence_duration_ms` 700). The padding was raised from 300 in 1.1.8 (VOICE-AGENT-192): a quiet first phrase after silence was detected late and its words lost; `semantic_vad` takes no padding, so that onset fix is to be re-measured. Each detection is logged as `speech_started` (`audio_start_ms`, padding included) and `speech_stopped` (`audio_end_ms`) in `logs/client.log`, with the same `item_id` as the `user_transcript` of that turn.
-- transcription echo guard (VOICE-AGENT-167, -200): a `user_transcript` that is the bias vocabulary coming back rather than speech is dropped and logged as `user_transcript_discarded` (`reason: asr_prompt_echo`). Three rules, twinned in `app.js` (`isAsrPromptEcho`) and `app/main.py` (`is_asr_prompt_echo`): the prompt itself (5 terms or more), the comma-separated list shape (5 parts or more), and since 1.2.10 a short run of two or more consecutive vocabulary terms with no other word ("Box office gross.").
-- transcription confidence (VOICE-AGENT-205, 1.2.10): the session asks for `item.input_audio_transcription.logprobs`; every voice `user_transcript` (and `user_transcript_discarded`) carries `asr_logprob_mean`, `asr_logprob_min` and `asr_tokens` in `logs/client.log`, absent when the event has no logprobs.
-- tools: `query_text2sql` plus dedicated detail tools for movies, series, seasons, episodes, persons, companies, networks, collections, topics, lists, movements, technicals, genres, groups, deaths, awards, nominations, locations, and source works (`get_source_work_detail`, VOICE-AGENT-218)
-- `read_based_on` (VOICE-AGENT-218, voice only): reads the "Based on" rail of the movie or series on screen, so "What is it based on?" or "Is it from a book?" is answered from the page with no search and no fetch, the way `play_trailer` reads `videos`. With no movie or series page open it returns `ok: false` and the model falls back to the detail tool of the title under discussion, never to `query_text2sql`.
-- `show_results_as` (VOICE-AGENT-250, voice only): redraws the search result on screen in another form (`view`: `table`, `chart`, `cards`, `posters`, `values`, `bars`, `timeline`, `sequence`, `columns`, `compare`, `histogram`, `share`, `flags`, `scatter`, `map`, `groups`, `lineage`, `cover-flow`) from the rows already there, the same local re-render as an override chip and remembered like one, with no new search. When the result does not offer that form it returns `ok: false` with `available_views` and the model says so. The typed path reaches the same code without a tool: a message that is only a view request ("en tableau", "show it as a chart") is answered in the browser before `/text-chat` (UI.md, "Result Views And Override Chips").
-- optional spoken-card focus tool: `focus_result_card`, enabled by default with `ENABLE_STRUCTURED_CARD_FOCUS=true`
+The spoken prompt carries the selected persona, brevity, and the rule to delegate cinema and on-screen requests. The backend prompt carries database grounding, routing, recovery, date, detail, and representation rules. The voice comes from `?voice=<name>`, then the persona's `voice:`, then `AGENT_VOICE`, then `ash`; the supported values are `alloy`, `ash`, `ballad`, `coral`, `echo`, `sage`, `shimmer`, `verse`, `marin`, and `cedar`. A new choice takes effect on the next session.
 
-Supported voice values in this app:
+`ENABLE_STRUCTURED_CARD_FOCUS` still controls whether the optional `focus_result_card` tool is offered. `ENABLE_SPOKEN_SUBTITLES` and `ENABLE_USER_TRANSCRIPT_SUBTITLES` control the two browser subtitle lanes. The old `OPENAI_REALTIME_MODEL` and `REALTIME_*` voice-session tuning settings are retained only for the historical bench path; they do not configure GPT Live. `/transcribe` remains available for the HTTP dictation/vision flow and uses `OPENAI_TRANSCRIPTION_MODEL`.
 
-```text
-alloy
-ash
-ballad
-coral
-echo
-sage
-shimmer
-verse
-marin
-cedar
-```
-
-The voice default is configured server-side with the `.env` `AGENT_VOICE` value. The server validates it before inserting it into `audio.output.voice`.
-
-Precedence for one session: **`?voice=<name>` on the URL** (the browser forwards it to `/session` alongside `?soul=`) → **the active persona's own `voice:`** (see the soul files above: a character owns its timbre) → `AGENT_VOICE` → the built-in default. So `/?soul=video-store` already speaks with that character's voice, and `/?soul=video-store&voice=cedar` swaps the timbre without touching the character. An unknown or malformed name silently falls back rather than failing the session; an unsupported value in `.env` still raises, because that is a misconfiguration and not a typo in a link.
-
-Important: Realtime voice selection must happen before the session produces audio. Change `AGENT_VOICE` or the `?voice=` parameter, then start a **new** session.
-
+The [Live session guide](https://developers.openai.com/api/docs/guides/live-conversations) describes startup, transcripts, microphone muting, and graceful close; the [delegation guide](https://developers.openai.com/api/docs/guides/live-delegation) defines the nested function-call event flow.
 ## Text2SQL Tool Flow
 
 The model can call:
@@ -426,7 +370,7 @@ user's phrasing, not in the SQL. The agent applies:
 - **No `name_ambiguity`** → unchanged behavior.
 
 The adapter surfaces `name_ambiguity` at the top level of the `/tool/text2sql`
-response, so both paths see it: the Realtime tool output forwards it to the voice
+response, so both paths see it: the Live tool output forwards it to the voice
 model, and the browser retains the candidate list (id + discriminator) in the
 [retained context](#retained-context). On the **typed** path the server normally
 re-runs `query_text2sql` on every message, but on a **selection turn** — when the
@@ -443,7 +387,7 @@ the model still calls `query_text2sql` itself. The skip is recorded in the log a
 
 ## Detail Tool Flow
 
-When the model needs detail fields for a specific entity, it can call a dedicated detail tool. The browser receives the Realtime function call and proxies it through:
+When the model needs detail fields for a specific entity, it can call a dedicated detail tool. The browser receives the delegated function call and proxies it through:
 
 ```text
 GET /tool/detail/{entity}/{id}?ui_language=en
@@ -453,7 +397,7 @@ For browser-managed embedded-relation pagination, the same local detail routes a
 
 The local adapter forwards to the text2sql API detail endpoints documented in `C:\Users\vaugo\Code\fastapi-text2sql\README.md`:
 
-| Realtime tool | Upstream endpoint | ID |
+| Delegated tool | Upstream endpoint | ID |
 |---|---|---|
 | `get_movie_detail` | `GET /movies/{id}?ui_language=...` | `ID_MOVIE` |
 | `get_series_detail` | `GET /series/{id}?ui_language=...` | `ID_SERIE` |
@@ -475,7 +419,7 @@ The local adapter forwards to the text2sql API detail endpoints documented in `C
 | `get_location_detail` | `GET /locations/{id}?ui_language=...` | `ID_LOCATION`, for example `1` |
 | `get_source_work_detail` | `GET /sourceworks/{id}?ui_language=...` | `ID_SOURCE_WORK` (API FASTAPI-TEXT2SQL-323; answers 404 on an API that predates the route, and the sheet then says the page is not available yet) |
 
-The adapter normalizes `ui_language` to `en` or `fr` and forwards it to detail endpoints. For Realtime audio, typed Realtime turns, `/text-chat`, and idle dictation, the app detects French from the user's latest transcript or typed message and sends `fr`; unsupported languages and English send `en`. Localized detail responses are collapsed under canonical field names such as `MOVIE_TITLE`, `LIST_NAME`, `DESCRIPTION`, and `ITEM_LABEL`; separate `*_FR` fields are not expected from detail calls. For example, if the user asks for a movie plot, the model should first identify the movie with `query_text2sql` if needed, then call `get_movie_detail` with the returned `ID_MOVIE`, and answer from the returned `PLOT` field. Series pages expose season summaries that open `get_season_detail` with `ID_SERIE` and `SEASON_NUMBER`; season pages render the returned `episodes` summaries, and selecting one opens `get_episode_detail` with its three-part key. If the user asks about a technical format such as `Technicolor`, the model should identify it with `query_text2sql` if needed, then call `get_technical_detail` with the returned `ID_TECHNICAL`. Movie detail responses can also include a `technicals` collection with technical entries such as sound systems and film formats. Technical detail responses can include associated `movies` and same-type `siblings`. Movie and series detail responses can include `posters` and `backdrops` image collections.
+The adapter normalizes `ui_language` to `en` or `fr` and forwards it to detail endpoints. For Live speech and typed turns, `/text-chat`, and idle dictation, the app detects French from the user's latest transcript or typed message and sends `fr`; unsupported languages and English send `en`. Localized detail responses are collapsed under canonical field names such as `MOVIE_TITLE`, `LIST_NAME`, `DESCRIPTION`, and `ITEM_LABEL`; separate `*_FR` fields are not expected from detail calls. For example, if the user asks for a movie plot, the model should first identify the movie with `query_text2sql` if needed, then call `get_movie_detail` with the returned `ID_MOVIE`, and answer from the returned `PLOT` field. Series pages expose season summaries that open `get_season_detail` with `ID_SERIE` and `SEASON_NUMBER`; season pages render the returned `episodes` summaries, and selecting one opens `get_episode_detail` with its three-part key. If the user asks about a technical format such as `Technicolor`, the model should identify it with `query_text2sql` if needed, then call `get_technical_detail` with the returned `ID_TECHNICAL`. Movie detail responses can also include a `technicals` collection with technical entries such as sound systems and film formats. Technical detail responses can include associated `movies` and same-type `siblings`. Movie and series detail responses can include `posters` and `backdrops` image collections.
 
 The local adapter returns compact fields used by the browser and the model:
 
@@ -522,23 +466,23 @@ This covers **both modes** since VOICE-AGENT-185. It started as a typed-path rul
 
 **What the user reads on a failure is never the engine's own words.** The API's `answer` is preferred when it composed one, since it was written for a reader ("Could you please specify the movie or series you are referring to?"); otherwise the `reason` maps to a plain sentence. The raw upstream string stays in the collapsed query-details disclosure and in `logs/client-*.log`.
 
-The Realtime and `/text-chat` prompts act on `diagnostic` (shared `RECOVERY_INSTRUCTIONS` in `app/main.py`): on an empty or failed result the agent reads `diagnostic.reason` and makes a bounded, grounded recovery attempt — re-query with an alternate name on `entity_unresolved`, relax a filter on `empty_result`, decompose on `ambiguous`/`no_sql` — at most two attempts, then it states plainly that nothing was found. Recovery always re-queries the database; it never answers from pretraining, and it never fabricates a result. The browser forwards `diagnostic` to the Realtime model in the `query_text2sql` tool output, and `/text-chat` includes it in the server-side tool result. It is also recorded in the `tool_call_success` client log event (`diagnostic` field), so offline log harvests can auto-classify real failures by `reason`: the browser logs it on the Realtime/voice path, and `/text-chat` logs it server-side for typed queries (`"source": "text-chat"`). `client.log` is filtered server-side (`HARNESS_LOG_EVENTS` in `app/main.py`) to keep only harness-relevant events — tool calls, queries, and their diagnostics; UI/transport telemetry (focus, visibility, WebRTC/ICE, keepalive, mic, wake-lock, …) is dropped at write time.
+The Live delegation and `/text-chat` prompts act on `diagnostic` (shared `RECOVERY_INSTRUCTIONS` in `app/main.py`): on an empty or failed result the agent reads `diagnostic.reason` and makes a bounded, grounded recovery attempt — re-query with an alternate name on `entity_unresolved`, relax a filter on `empty_result`, decompose on `ambiguous`/`no_sql` — at most two attempts, then it states plainly that nothing was found. Recovery always re-queries the database; it never answers from pretraining, and it never fabricates a result. The browser forwards `diagnostic` to the delegated backend in the `query_text2sql` tool output, and `/text-chat` includes it in the server-side tool result. It is also recorded in the `tool_call_success` client log event (`diagnostic` field), so offline log harvests can auto-classify real failures by `reason`: the browser logs it on the Live path, and `/text-chat` logs it server-side for HTTP queries (`"source": "text-chat"`). `client.log` is filtered server-side (`HARNESS_LOG_EVENTS` in `app/main.py`) to keep harness events while dropping most UI and transport telemetry.
 
 ## Structured Card Focus
 
-When `ENABLE_STRUCTURED_CARD_FOCUS` is true, the Realtime session includes a browser-handled `focus_result_card` tool. After a `query_text2sql` result page is rendered, the browser adds a compact `visible_results` list to the tool output sent back to the model. Each entry contains the visible 1-based card index, title, and subtitle/year when available. Before the voice model speaks about a specific visible card, it can silently call `focus_result_card` with that index, and the browser highlights the card immediately. User-facing phrasing uses titles and subtitle/year disambiguators instead of reciting card numbers unless the user explicitly asks for numbered output.
+When `ENABLE_STRUCTURED_CARD_FOCUS` is true, the Live delegation includes a browser-handled `focus_result_card` tool. After a `query_text2sql` result page is rendered, the browser adds a compact `visible_results` list to the tool output sent back to the backend. Each entry contains the visible 1-based card index, title, and subtitle/year when available. The backend can silently call `focus_result_card` before speaking about a visible card. User-facing phrasing uses titles and subtitle/year disambiguators instead of reciting card numbers unless the user explicitly asks for numbered output.
 
-Set `ENABLE_STRUCTURED_CARD_FOCUS=false` to remove the tool and the related instruction from new Realtime sessions. For local testing, add `?structuredCardFocus=0` to the app URL before starting a voice session; the browser forwards that override to `/session`.
+Set `ENABLE_STRUCTURED_CARD_FOCUS=false` to remove the tool and the related instruction from new Live sessions. For local testing, add `?structuredCardFocus=0` to the app URL before starting a session; the browser forwards that override to `/session`.
 
 ## Native Subtitles
 
-`ENABLE_SPOKEN_SUBTITLES` controls whether Realtime voice-mode assistant answers also appear in the native bottom subtitle overlay. It defaults to `false`, so normal voice sessions keep speaking without captions unless this demo/recording feature is explicitly enabled.
+`ENABLE_SPOKEN_SUBTITLES` controls whether Live assistant speech also appears in the native bottom subtitle overlay. It defaults to `false`.
 
-The browser forwards `spoken_subtitles=0` or `1` to `/session` when the page URL contains `?spokenSubtitles=0`, `?spokenSubtitles=1`, `?spoken_subtitles=0`, or `?spoken_subtitles=1`. The server returns the resolved value as `X-Spoken-Subtitles`, and the browser only feeds Realtime assistant transcripts to `#subtitleOverlay` when that header is `1`.
+The browser forwards `spoken_subtitles=0` or `1` to `/session` when the page URL contains `?spokenSubtitles=0`, `?spokenSubtitles=1`, `?spoken_subtitles=0`, or `?spoken_subtitles=1`. The server returns the resolved value as `X-Spoken-Subtitles`. Spoken turns show captions when that header is `1`; typed turns and turns with the mouth off remain readable regardless of the flag.
 
-When active, `response.output_audio_transcript.delta` and `response.audio_transcript.delta` feed a pending subtitle queue instead of rendering immediately. The browser starts releasing readable chunks only after `output_audio_buffer.started`, paces them from the audio-start timestamp, keeps the last chunk visible while audio is still playing, and clears pending voice subtitles on barge-in, typed Realtime interruption, New conversation, or output cancellation. `response.output_audio_transcript.done` supplies the final transcript so the last chunk can be flushed without racing ahead of speech. Text-mode `/text-chat` subtitles continue to use the same overlay and are unaffected by this flag.
+When active, `session.output_transcript.delta` feeds the assistant subtitle lane. The browser clears pending speech subtitles on interruption, New conversation, or output cancellation. HTTP `/text-chat` subtitles continue to use the same overlay and are unaffected by this flag.
 
-`ENABLE_USER_TRANSCRIPT_SUBTITLES` controls whether completed Realtime voice input transcripts appear in the native top user subtitle lane. It defaults to `false`. The browser forwards `user_transcript_subtitles=0` or `1` to `/session` when the page URL contains `?userTranscriptSubtitles=0`, `?userTranscriptSubtitles=1`, `?user_transcript_subtitles=0`, or `?user_transcript_subtitles=1`. The server returns the resolved value as `X-User-Transcript-Subtitles`, and the browser only feeds `conversation.item.input_audio_transcription.completed` text to `#userSubtitleOverlay` when that header is `1`.
+`ENABLE_USER_TRANSCRIPT_SUBTITLES` controls whether Live user input transcripts appear in the native top user subtitle lane. It defaults to `false`. The browser forwards `user_transcript_subtitles=0` or `1` to `/session` when the page URL contains `?userTranscriptSubtitles=0`, `?userTranscriptSubtitles=1`, `?user_transcript_subtitles=0`, or `?user_transcript_subtitles=1`. The server returns the resolved value as `X-User-Transcript-Subtitles`, and the browser feeds `session.input_transcript.delta` text to `#userSubtitleOverlay` when that header is `1`.
 
 Three ways to turn the native lanes off when the video will carry its own burned-in subtitles (VOICE-AGENT-176), from the narrowest to the widest:
 
@@ -554,7 +498,7 @@ The burger button in the control row opens a right-side drawer. It is keyboard a
 
 Settings holds the **Persona** picker and, since 2026-11-15, the **Speed per task**: for each of the five API tasks (entity extraction, text-to-SQL, entity identification, answer-entity classifier, picture recognition) a Normal / Fast / Ultrafast radio group. The choice is kept in the `t2s_task_speed` cookie (`entity_extraction:fast,complex:ultrafast`, scoped to the app's path); the server reads it on every request and adds the API's `llm_fast_*` / `llm_ultrafast_*` fields (FASTAPI-TEXT2SQL-347, -410). Normal sends nothing. Ultrafast exists only for GPT-6.2 Astra and GPT-6.2 Sol; the API uses Fast on the other models. In the bring-your-own-key demo the visitor's key pays for it. The subtitle toggles, the UI language and the voice slots were removed because they did not work properly. Subtitles still follow `ENABLE_SPOKEN_SUBTITLES` and `ENABLE_USER_TRANSCRIPT_SUBTITLES`, and the URL overrides `spokenSubtitles=0/1` and `userTranscriptSubtitles=0/1` still reach `/session`.
 
-About credits the publisher (A Fistful of Reels, linking to its X profile), the AI agents, links to X, YouTube and TikTok, the AI agents, the OpenAI Realtime API voice, the OpenAI models that turn a question into a database search (named by provider only, since those tasks run on several models that keep moving), and the model that reads a photo (`Picture recognition via OpenAI GPT-6.2 Sol`, which names a model rather than an API and therefore has to be re-checked against the upstream `llm_model_vision` default whenever that moves); shows a data-sources logo row (the official TMDb logo plus IMDb, Wikipedia, Wikidata, YouTube) and a "Powered by" technology logo wall (white monochrome brand SVGs bundled under `static/icons/tech/`, with text chips for components lacking an official icon); and carries the required legal attributions (the TMDb non-endorsement notice, an IMDb credit, and the Wikipedia CC BY-SA / Wikidata CC0 notice) plus a copyright line.
+About credits the publisher (A Fistful of Reels, linking to its X profile), the AI agents, links to X, YouTube and TikTok, OpenAI GPT Live voice, the model providers used by the database pipeline, and the model that reads a photo (`Picture recognition via OpenAI GPT-6.2 Sol`, which must be re-checked against the upstream `llm_model_vision` default whenever that moves); shows data-source and technology credits; and carries the required legal attributions and a copyright line.
 
 ## Launch Splash And Showcase
 
@@ -589,7 +533,7 @@ Click-through behavior:
 
 - Cards for records with a supported entity ID open the matching in-app detail page instead of navigating away.
 - Supported click-through records include movies, series, seasons, episodes, people, companies, networks, collections, topics, lists, movements, technicals, genres, groups, deaths, awards, nominations, locations (keyed on `ID_LOCATION` since API 1.1.19), and source works (`ID_SOURCE_WORK`, from a `source_work` search row or a `based_on` item). A source work that is itself a film or series carries that title's `ID_MOVIE` / `ID_SERIE` too, so `ID_SOURCE_WORK` is tested first.
-- The detail view uses the same local `GET /tool/detail/{entity}/{id}?ui_language=...` adapter as Realtime detail tool calls, then renders the returned record content in the results panel.
+- The detail view uses the same local `GET /tool/detail/{entity}/{id}?ui_language=...` adapter as Live detail tool calls, then renders the returned record content in the results panel.
 - Entity detail tool outputs keep compact `wikipedia_content` available to the model for grounding background, history, biography, plot-context, and explanatory answers, but the UI does not render Wikipedia content sections on detail pages.
 - Normal detail answers stay concise. When the user explicitly asks "tell me more", "in detail", "the full story", or a similar verbose follow-up, the app treats that single turn as a verbose detail request: it relaxes the model-facing `wikipedia_content` caps for the relevant detail tool output and instructs the model to give a longer paraphrased answer grounded in the returned Wikipedia sections. The raw Wikipedia sections are still not rendered as UI content and should not be read verbatim.
 - Entity detail pages use the same click-through behavior for their embedded relation cards. For example, a movie page's cast, topics, collections, awards, companies, and similar page elements can be clicked to replace the current page with that related entity detail page.
@@ -643,7 +587,7 @@ Detail page header behavior:
 
 ## Retained Context
 
-Realtime sessions do not survive a WebRTC reconnect. To reduce context loss, the browser stores a compact rolling context in `localStorage`:
+Live sessions do not survive a WebRTC reconnect. To reduce context loss, the browser stores a compact rolling context in `localStorage`:
 
 ```text
 voice-agent-context-v1
@@ -664,20 +608,11 @@ Current implementation note: `loadRetainedContext()` exists, and context is save
 
 ## Text Input
 
-The UI includes a multiline question box beside the microphone controls. The microphone start control shows `👄` with `❌` badged in the corner, the audio stop control is shown as `👄`, and the adjacent green microphone toggle shows `👂🏻` when input is open or `👂🏻` with a badged `❌` when input is closed. The next green control is Look, shown as `👁️`; it is an action button, not a toggle, and a click opens the photo source menu described below. The three glyphs are drawn at one size and centred on their own ink rather than on their text box, so they sit visibly inside the button rather than low in it; `UI.md` carries the measurements behind that. A round white submit button with a black up arrow appears immediately to the right of the question box whenever there is something to send, which means non-whitespace text in the box or an attached photo; clicking it submits the same way as pressing `Enter`. An attached photo is a question on its own, so the button stays available with an empty box, and a photo can be asked about, or asked about again, without typing a word. Attaching a photo never submits anything by itself: it is the arrow, `Enter`, or a sentence spoken into a live session that sends the turn.
+The conversation dock puts a power button, mouth, ear, Look button, and question composer together. The power button starts or ends a GPT Live session. The mouth independently mutes or plays the model's WebRTC audio; the ear independently closes or opens microphone input. Both controls keep their preferences while the session runs. `Enter` or the submit arrow sends a question, and `Shift+Enter` inserts a line break.
 
-When the Start or Stop control is shown, its session button uses the green active-control background.
+A typed first turn starts a Live session with the microphone closed and without asking for microphone permission. The question is queued until `session.started`, then passed to the Responses backend in that same session. Opening the ear later asks for microphone access and replaces the silent track with the microphone track. Typed and spoken follow-ups share the Live session and the same result panel. Typed answers and turns with the mouth off remain readable even when the optional spoken subtitle lane is disabled.
 
-For the complete stateful reference of Start/Stop, text entry, answer/results panel, status panel, subtitles, history, New conversation, hidden audio/log elements, and dynamic detail viewer controls, see `UI.md`.
-
-The Start control remains visible and available while the user types text. Pressing Start switches into the Realtime voice path; pressing `Enter` or the submit arrow sends the typed text through the current text/voice routing rules.
-
-When no Realtime session is running and the text box is empty, the microphone toggle becomes a dictation control. Clicking it records browser microphone audio with `MediaRecorder`, auto-stops after speech followed by silence or after a 30-second cap, posts the raw audio to `/transcribe`, and sends the returned transcript through `/text-chat` for a text answer and the usual result rendering.
-
-The Start button remains visible while idle dictation is recording, so the user can still switch into the Realtime voice path from the same control row.
-
-Pressing `Enter` after Start has begun a Realtime session sends the typed message through that Realtime path, regardless of whether the microphone toggle is open or closed. If the data channel is still opening, typed turns are queued until it is ready and then submitted before a spoken response is requested. If an earlier spoken answer is active, it is interrupted before the new turn is sent. The turn uses `OPENAI_REALTIME_MODEL`, may use the same tools as spoken turns, and plays the new answer through Realtime audio output. When no Realtime session is running, pressing `Enter` sends text to the server-side `/text-chat` endpoint. Press `Shift+Enter` to add a new line without submitting.
-
+The text2SQL API remains the data source. A typed request for only a different result form (for example, "show it as a table") redraws the current result locally, without another search. The `/text-chat` endpoint remains for the HTTP photo-analysis path and external callers; an ordinary question entered in the UI uses Live.
 ## Picture Questions
 
 The green eye control, `Look`, attaches a photo so a question can be asked about it. It is an action button: a click opens a small menu with two entries, `Take a photo` and `Choose from library`. On a phone, the first hands the job to the system camera, so the permission prompt, the flash and the retake are the ones the user already knows; refusing the permission does nothing to the app and never interrupts a running session. On a computer with no camera, the first entry is not shown.
@@ -716,53 +651,30 @@ Two limits worth knowing. A photo can only ride the voice path once the session 
 
 The app uses `app/static/icons/voice-agent-1254x1254.png` as its browser favicon, Apple touch icon, and web manifest icon. The manifest is served from `/static/site.webmanifest`, with `start_url` and `scope` pointing back to the app root so iPhone home-screen shortcuts launch `/` instead of `/static/`. Modern browsers and iOS Safari can use the PNG directly; an `.ico` file is optional legacy fallback and is not required for browser tabs or iPhone Add to Home Screen.
 
-The `/transcribe` endpoint forwards browser-recorded dictation audio to the OpenAI audio transcription API with `OPENAI_TRANSCRIPTION_MODEL`, defaulting to `gpt-transcribe`, with the same `prompt`, `keywords` and `languages` hint as the Realtime session, and returns the transcript text to the browser. The Realtime session's input transcription reads the same variable, through the same `transcription_model()` helper, so one setting moves both speech-to-text paths.
+The `/transcribe` endpoint remains available for the HTTP dictation path. It forwards recorded audio to the OpenAI audio transcription API with `OPENAI_TRANSCRIPTION_MODEL`, defaulting to `gpt-transcribe`, and returns transcript text. GPT Live handles transcription within its own session; `OPENAI_TRANSCRIPTION_MODEL` does not configure Live listening.
 
-The `/text-chat` endpoint calls the OpenAI Responses API with `OPENAI_TEXT_MODEL`, defaulting to `gpt-6-sol` (`gpt-5.1` until 1.1.11; OpenAI shuts `gpt-5.1` off on 2027-04-01). The client sends compact retained conversation context with the text message so follow-up typed or dictated turns can stay coherent. To guarantee the same visible behavior as the audio agent, the endpoint always executes `query_text2sql` once for the submitted message before asking the text model to answer. It returns that forced tool output to the browser for card rendering, provides it to the model as grounded context, and still exposes every detail lookup tool so the text model can request entity pages when needed.
+The `/text-chat` endpoint remains available for the HTTP photo-analysis path and external callers. It calls the OpenAI Responses API with `OPENAI_TEXT_MODEL`, defaulting to `gpt-6-sol`. Ordinary typed questions in the browser enter the active GPT Live conversation and use its delegated Responses backend; they do not call `/text-chat`. For HTTP callers, `/text-chat` receives compact retained context, executes `query_text2sql` before model composition, and exposes detail tools.
 
-When text-mode tool calls return data, the browser renders those results in the same results panel used by voice-mode tool calls. For example, a typed movie search populates text2sql result cards, and a typed detail request can still render the matching entity detail page.
+When a delegated tool call returns data, the browser renders it in the same results panel for typed and spoken turns. For example, a typed movie search populates result cards, and a detail request can open the matching entity page.
 
-Text model output is displayed as subtitle-style labels fixed near the bottom of the app. Long responses are split into readable chunks that preserve reply structure, including numbered and bulleted list boundaries, and appear and disappear after a duration based on the amount of text. Realtime voice output can use the same bottom overlay when `ENABLE_SPOKEN_SUBTITLES=true` or a `?spokenSubtitles=1` URL override is active for the session. Realtime voice input can show the completed user question in the top subtitle lane when `ENABLE_USER_TRANSCRIPT_SUBTITLES=true` or a `?userTranscriptSubtitles=1` URL override is active for the session.
+Assistant output can appear as subtitle-style labels near the bottom of the app. Long text is split into readable chunks that preserve list boundaries. Live speech output uses that overlay when `ENABLE_SPOKEN_SUBTITLES=true` or `?spokenSubtitles=1` is active. Live user input transcripts can appear in the top subtitle lane when `ENABLE_USER_TRANSCRIPT_SUBTITLES=true` or `?userTranscriptSubtitles=1` is active.
 
 User-facing assistant feedback does not mention backend identifiers such as IMDb IDs, Wikidata IDs, TMDb IDs, TVDB IDs, `ID_*` fields, or other database IDs. Entities are represented by cards and detail links in the UI, so subtitles and spoken answers use names and titles, adding the visible year or subtitle when duplicate titles need disambiguation.
 
-When assistant speech transcripts or subtitle chunks reference a search result by number, ordinal, visible card title, or title plus year/subtitle, the matching card receives a temporary spoken-focus highlight and the previous spoken-focus card is cleared. Result numbers are tracked internally and are not shown as badges on the cards. Duplicate bare-title matches resolve with nearby year, ordinal, or card-index context first; if no disambiguator is present, repeated same-title mentions are assigned to the lowest-index duplicate not already matched in that text, rather than defaulting to the later duplicate. Subtitle highlights happen as each subtitle chunk appears. Realtime spoken-answer highlights can also be driven by `focus_result_card` tool calls when structured card focus is enabled; transcript-derived cues remain as the fallback and are paced from the `output_audio_buffer.started` event so final transcript events do not jump the UI ahead of audible playback.
+When assistant transcripts or subtitle chunks reference a search result by number, ordinal, title, or title plus year/subtitle, the matching card receives a temporary spoken-focus highlight. Result numbers remain internal. Duplicate bare-title matches use nearby year, ordinal, or card-index context first. The delegated `focus_result_card` tool can also highlight a visible card when structured focus is enabled.
 
 The question box grows vertically as lines are added, up to a capped height where it scrolls internally.
 
-## Switching Audio To Text
+## Switching Between Speech And Text
 
-Typed text has two paths. Once a Realtime session has started, the browser queues typed input until its data channel is ready when necessary, cancels a generating response and clears playing output audio as needed, then sends the input into that same WebRTC Realtime conversation; the new answer is spoken using `OPENAI_REALTIME_MODEL`, independent of the microphone toggle state. Otherwise, typed text posts to `/text-chat`, which calls a standard OpenAI text model through the Responses API, runs the application tool loop server-side, renders returned tool results, and displays the final text response as subtitle output.
+The ear and mouth work independently of the question box. A session can listen and speak, listen while playback is muted, accept typed questions while the microphone is closed, or keep playback off for a quiet typed conversation. Switching either control does not reset the conversation or the visible result. A typed first question opens Live with microphone capture closed; the next typed or spoken turn uses the same session.
 
-Idle dictation uses the text path too: it records audio locally, transcribes it through `/transcribe`, then submits the transcript to `/text-chat`. It does not create a Realtime WebRTC session and it does not produce model audio.
-
+A photo still goes to the existing vision upload and HTTP search path; the Live model must never see the image. When the HTTP path reads a photo during a Live session, the browser carries its verified text/result into the Live context for follow-up turns. The picture bytes never cross the WebRTC data channel.
 ## Connection Resilience
 
-Three layers protect the WebRTC session from idle-time drops and transient network blips.
+The browser watches WebRTC connection, ICE, and data-channel state. A transient `disconnected` state gets a grace period before reconnect; a failed connection or closed data channel schedules a new Live session, up to five attempts. A reconnect seeds compact retained context and can resume the interrupted question. Stop ends the session while keeping results and retained context; New conversation clears them. The browser sends `session.close` and waits for `session.closed` before releasing a healthy connection, with a timeout for a broken one.
 
-### Keepalive heartbeat
-
-Every 2 seconds the client sends a no-op `session.update` (with `session.type=realtime`, an idempotent merge) on the `oai-events` data channel. This keeps the SCTP/DTLS/UDP path actively exchanging packets, which:
-
-- prevents NAT mappings (especially aggressive carrier-grade NAT) from aging out during silent periods such as post-response audio playout or in-flight tool calls,
-- keeps Firefox's ICE consent freshness check (RFC 7675, ~15s timeout) satisfied.
-
-The interval timer runs inside a dedicated Web Worker rather than on the main thread. Browser `setInterval` is throttled aggressively in background tabs and unfocused windows, sometimes enough to miss multiple 2-second fires; Worker timers are not subject to that throttling, so the cadence holds while the user is doing something else. The main thread translates each worker `tick` message into a data-channel send. If Worker creation fails (CSP, very old browsers), the code falls back to main-thread `setInterval` and reports `keepalive_started` with `mode=interval` (an event the server does not keep, see *Diagnostics*).
-
-A keepalive is also sent immediately on `visibilitychange` to visible and on window `focus`, to pump a packet the moment the user returns rather than waiting for the next scheduled tick.
-
-### Disconnect watchdog
-
-`peer_connection_state === "disconnected"` is officially transient per the WebRTC spec — the connection can recover on its own. Instead of immediately scheduling a reconnect (which would tear down a working session), the client starts an 8-second watchdog. When the watchdog fires it re-checks the current state and only schedules a reconnect if the connection is still bad. `failed` triggers a reconnect immediately at 500 ms.
-
-The reconnect timer itself also re-checks `pc.connectionState` and `dc.readyState` before tearing down — if the connection self-healed during the wait, the rebuild is aborted (`reconnect_aborted_self_healed`) and the existing session continues.
-
-### Multi-attempt reconnect
-
-`maxReconnectAttempts` is 5. The retry counter resets to 0 every time the peer reaches `connected`, so transient drops over a long session never lock the user out. When all attempts are exhausted, the UI shows `Disconnected` and the user is prompted to start a new session manually.
-
-Retained context (see above) is replayed into the new session on reconnect, and a "the connection dropped while you were answering" resume prompt is sent if there was an in-flight response or tool call.
-
+GPT Live does not accept the Realtime no-op `session.update` used as the former keepalive, so the app does not send it. The microphone remains open while the assistant speaks, enabling full-duplex interruption. A closed ear sends a silent audio track and does not transmit microphone capture.
 ## Diagnostics
 
 Client diagnostics are written to:
@@ -820,7 +732,7 @@ then HTTPS is not the problem. Safari is hiding WebRTC and microphone APIs in th
 A second container of the same image, `voice-agent-demo`, serves the public demo on `/voice-demo/`. With `BYOK_REQUIRED=1` in its env file and no `OPENAI_API_KEY`:
 
 - The page shows the launch showcase (free: `/tool/samples` calls no model). Talk, a typed or showcase question, Look and dictation open the **key dialog** first; the action runs once a key is accepted.
-- The dialog sends the key once to `POST /openai-key` (JSON `{"key", "remember"}`). The server checks it with one free `GET https://api.openai.com/v1/models`, reports a refused key or the models of this app the account cannot use (`OPENAI_REALTIME_MODEL`, `OPENAI_TEXT_MODEL`), and only then stores it in an **HttpOnly** cookie `t2sopenaikey` (`Secure` except on `localhost`, `SameSite=Lax`): a session cookie, or 30 days with "Remember on this device". "Forget my key" (dialog, or the menu entry *OpenAI key*) calls `POST /openai-key/forget`. Both refuse a request from another site (`Sec-Fetch-Site`, `Origin`) with 403.
+- The dialog sends the key once to `POST /openai-key` (JSON `{"key", "remember"}`). The server checks it with one free `GET https://api.openai.com/v1/models`, reports a refused key or the models of this app the account cannot use (`OPENAI_LIVE_MODEL`, `OPENAI_TEXT_MODEL`), and only then stores it in an **HttpOnly** cookie `t2sopenaikey` (`Secure` except on `localhost`, `SameSite=Lax`): a session cookie, or 30 days with "Remember on this device". "Forget my key" (dialog, or the menu entry *OpenAI key*) calls `POST /openai-key/forget`. Both refuse a request from another site (`Sec-Fetch-Site`, `Origin`) with 403.
 - **The page never holds the key** (since 1.19.0). No script can read an HttpOnly cookie, so a script-injection flaw on the host could at most make requests that spend the key, never read it. The page only knows whether a key is there: `meta[name="openai-key-present"]`, filled by `/`, and `GET /openai-key` (`{"present": true|false}`). The browser never needs the key itself: the voice goes browser to OpenAI over WebRTC, but this server opens the session (`/session`) and makes every other OpenAI call. Up to 1.18.x the key sat in `sessionStorage` or `localStorage` and travelled in an `X-OpenAI-Key` header; the page now hands such a stored key to `POST /openai-key` once and erases it, and the server no longer reads that header from the browser.
 - **Cookie path.** `OPENAI_KEY_COOKIE_PATH` when set, else the public prefix from `X-Forwarded-Prefix` (`/voice-demo/` behind the shared host's proxy), else `/`. On a host given over to the demo, with t2s-front's demo pages under `/en/` and `/fr/` and `T2S_BYOK_COOKIE_PATH=/` on its side, the two apps read and write the same cookie: the visitor types the key once for both and forgets it once.
 - `app.js` wraps `fetch` in this mode: a paid route called with no key opens the dialog instead, and a 401 `openai_key_required` or `openai_key_refused` from the server reopens it.
@@ -830,7 +742,7 @@ The owner instance (`/voice-agent/`, behind the proxy's basic auth) is unchanged
 
 ### Google and Anthropic keys, and the model per task (2026-12-15)
 
-The text2SQL API can run its tasks on OpenAI, Google (Gemini) or Anthropic (Claude) models, and pays every call with the keys of the request (headers `X-OpenAI-Key`, `X-Google-Key`, `X-Anthropic-Key`); it never uses a Google or Anthropic key of its own. Only the API's tasks change: the voice conversation stays on OpenAI Realtime, so an OpenAI key stays required for the voice.
+The text2SQL API can run its tasks on OpenAI, Google (Gemini) or Anthropic (Claude) models, and pays every call with the keys of the request (headers `X-OpenAI-Key`, `X-Google-Key`, `X-Anthropic-Key`); it never uses a Google or Anthropic key of its own. Only the API's tasks change: the Live conversation and its Responses backend stay on OpenAI, so an OpenAI key remains required.
 
 - **Keys in the demo.** Two optional keys beside the OpenAI one, entered in the same dialog (menu entries *Google key* and *Anthropic key*): `POST /google-key` and `POST /anthropic-key` (JSON `{"key", "remember"}`), `POST /google-key/forget` and `POST /anthropic-key/forget`, `GET /google-key` and `GET /anthropic-key` (`{"present": true|false}`). Same shape check (`^[A-Za-z0-9_-]{20,512}$`), same same-site protection, same cookie flags and path rule (`OPENAI_KEY_COOKIE_PATH` applies to all three) as the OpenAI key. Cookies `t2sgooglekey` and `t2santhropickey`, raw key, HttpOnly, names shared with t2s-front. Before storing, the server checks the key with one free listing call: Google `GET https://generativelanguage.googleapis.com/v1beta/models` (`x-goog-api-key`; 400, 401 or 403 means refused), Anthropic `GET https://api.anthropic.com/v1/models` (`x-api-key`, `anthropic-version: 2023-06-01`; 401 or 403 means refused). The keys are never logged and never echoed; the page only knows whether each is there (`meta[name="google-key-present"]`, `meta[name="anthropic-key-present"]`).
 - **Keys on the owner instance.** `GOOGLE_API_KEY` and `ANTHROPIC_API_KEY` in `.env`, both optional, read like `OPENAI_API_KEY`. The demo never reads any key from the environment.
@@ -980,7 +892,7 @@ Check `realtime_support` (a browser event that `HARNESS_LOG_EVENTS` does not kee
 
 If `isSecureContext` is false, use HTTPS. If secure context is true but WebRTC APIs are missing, the issue is browser/runtime policy.
 
-On Apple Watch, this is expected: the watch browser can load the page and use typed text, but the Realtime voice path depends on `RTCPeerConnection` and `navigator.mediaDevices.getUserMedia`, which are not available there.
+On Apple Watch, this is expected: the watch browser can load the page, but a Live conversation needs `RTCPeerConnection` even for typed turns. Use iPhone Safari or another supported browser.
 
 ### `microphone permission denied`
 
@@ -991,7 +903,6 @@ Allow microphone access for the site. On iPhone, this must be done in Safari for
 These signals are posted by the browser but not kept in `logs/` at present (see *Diagnostics*). Check the resilience signals first:
 
 ```text
-keepalive_started              confirms the heartbeat is running, with mode=worker or mode=interval
 disconnect_watchdog_check      fires 8s after a disconnected event; stillBad=false means self-heal worked
 reconnect_aborted_self_healed  reconnect was scheduled but the peer recovered before tear-down
 reconnect_scheduled            a real reconnect is in flight, with reason and attempt number
@@ -1007,7 +918,7 @@ page_lifecycle
 media_track_state
 ```
 
-If `keepalive_started` reports `mode=interval` instead of `mode=worker`, the Web Worker fallback engaged and the heartbeat may be subject to background-tab throttling. If keepalives stop firing for several seconds before a disconnect, the timer was throttled — typically because the window/tab lost focus on a browser that doesn't isolate the Worker properly.
+If the connection drops in a background tab, return to the tab and check whether it reconnects. Start a new conversation if the retry limit is reached.
 
 ### Second question does not respond
 
@@ -1021,7 +932,7 @@ awaitingToolResponse
 data_channel_close
 ```
 
-The client mutes the microphone while the assistant is speaking or while tool output is pending, then re-enables it when the response is complete. If the microphone toggle is manually closed, the track stays disabled until the user opens it again.
+The Live microphone remains available during assistant speech so the caller can interrupt. If the ear is closed, the browser sends a silent track until the caller opens it again.
 
 ## Verification
 
@@ -1030,6 +941,7 @@ Syntax checks:
 ```powershell
 python -m py_compile .\app\main.py .\app\__main__.py
 node --check .\app\static\app.js
+uv run --no-project --with-requirements requirements.txt python -B .\tools\check-live-session.py
 ```
 
 Result representations (VOICE-AGENT-246 to -251, phase 2 lots B and C, phase 3 lots A to E): the value-card, chip and summary-line helpers of `app.js`, the timeline, sequence and trend-column models, the compare-card, fact-card and verdict models and sentences, the histogram, share-bar and flag-list models and sentences, the scatter model, ticks and sentences, the map model and its legend and notes, the map of places (its frame, numbered marks, the grouping of close marks and its sentence), the hierarchy model and its sentence, the chain model and its sentence, the cover flow (its chip after the card grid, the card grid's caption, its slots, steps and swipes, the fallback under two pictures), the detail calls that leave a search on screen (`detailCallKeepsSearchOnScreen()`), the "as a table" matcher and the table links, run offline against real API responses kept in `tools/fixtures/result-representations/` (`lota-*` for phase 2 lot A, `lotb-*` for lot B, `lotc-*` for lot C, `p3a-*` for phase 3 lot A, `p3b-*` for lot B, `p3c-*` for lot C, `p3d-places-*` for lot D with `p3d-places-models.json`, the models of the Python reference both fronts follow, `p3e-*` for lot E, `cf-*` for the cover flow). The cover flow draws the card grid's own cards from the same rows, so their number and order are checked in a browser, not here:
@@ -1061,7 +973,7 @@ Local smoke test:
 5. Type a second question in the question box and press `Enter`.
 6. Confirm spoken answers and result cards.
 7. Type a multiline question with `Shift+Enter`, then press `Enter` to submit.
-8. With no Realtime session running and an empty text box, click the microphone toggle, ask a short question, and confirm the transcript is answered through text mode.
+8. End the session, close the ear, type a question, and confirm that a Live session starts without a microphone permission prompt. Open the ear, allow microphone access, and ask a spoken follow-up in the same conversation. Turn the mouth off and confirm that audio playback stops while text subtitles remain available.
 9. Click the eye button, choose a source, pick a poster, and press `Attach this photo`. The thumbnail should appear as a chip under the control row, the cursor should land in the question box, and **nothing should be searched**: no result grid, no answer. Then press `Enter` on the empty box, and the entry for that title should open.
 10. Type a follow-up about the same photo (`who wrote the music for this?`) and confirm it is answered without a second reading of the image.
 11. Attach another poster and remove it with the `✕` before submitting. Nothing should go out, and the screen should not move.

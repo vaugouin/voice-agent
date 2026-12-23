@@ -1,6 +1,7 @@
 const startButton = document.querySelector("#startButton");
 const stopButton = document.querySelector("#stopButton");
 const microphoneToggleButton = document.querySelector("#microphoneToggleButton");
+const speakerToggleButton = document.querySelector("#speakerToggleButton");
 const lookToggleButton = document.querySelector("#lookToggleButton");
 const lookMenu = document.querySelector("#lookMenu");
 const lookCameraInput = document.querySelector("#lookCameraInput");
@@ -44,6 +45,19 @@ const statusText = document.querySelector("#statusText");
 const statusDot = document.querySelector("#statusDot");
 const logEl = document.querySelector("#log");
 const remoteAudio = document.querySelector("#remoteAudio");
+let liveAudioSender = null;
+let liveSilenceContext = null;
+let liveSilenceSource = null;
+let liveSilenceTrack = null;
+let liveSessionReady = false;
+let speakerOutputEnabled = true;
+let liveInputTranscript = "";
+let liveOutputTranscript = "";
+let liveInputTranscriptTimer = null;
+let liveOutputTranscriptTimer = null;
+let liveBackendText = "";
+let liveBackendHadTool = false;
+let liveTypedTurnPending = false;
 const resultsPanel = document.querySelector("#resultsPanel");
 const resultsContent = document.querySelector("#resultsContent");
 const resultsLoader = document.querySelector("#resultsLoader");
@@ -2991,8 +3005,8 @@ function updateSessionButtons() {
   startButton.hidden = sessionRunning;
   stopButton.hidden = !sessionRunning;
   startButton.disabled = sessionRunning || Boolean(unavailableReason);
-  startButton.title = unavailableReason || "Talk";
-  startButton.setAttribute("aria-label", unavailableReason || "Talk");
+  startButton.title = unavailableReason || "Start conversation";
+  startButton.setAttribute("aria-label", unavailableReason || "Start conversation");
   stopButton.disabled = !sessionRunning;
   updateMicrophoneToggle();
 }
@@ -3008,7 +3022,7 @@ function updateMicrophoneToggle() {
   let disabled = false;
   let label = microphoneOpen ? "Mic Off" : "Mic On";
   if (sessionRunning) {
-    disabled = !localAudioTrack;
+    disabled = !liveAudioSender;
   } else if (dictationActive) {
     label = "Stop dictation";
   } else if (dictationTranscribing || textChatInFlight) {
@@ -14067,6 +14081,13 @@ function sendEvent(event) {
     return false;
   }
 
+  // Live accepts a smaller command set than Realtime. Legacy callers still supply
+  // response-scoped options; the Live backend is configured at session creation.
+  if (["response.cancel", "output_audio_buffer.clear", "input_audio_buffer.clear"].includes(event.type)) {
+    return false;
+  }
+  if (event.type === "conversation.item.create") event = { ...event, type: "response.item.create" };
+  if (event.type === "response.create") event = { type: "response.create" };
   dc.send(JSON.stringify(event));
   return true;
 }
@@ -14198,30 +14219,24 @@ function canSendTypedRealtimeTurn() {
 function sendTypedRealtimeTurn(text, { createResponse = true } = {}) {
   userTurnSerial += 1;
   clearAgentAboutRequest();
-  const interruptedResponse = Boolean(activeResponseId);
-  const interruptedAudio = Boolean(activeAudioResponseId);
-  if (interruptedResponse) {
-    sendEvent({ type: "response.cancel" });
-    activeResponseId = null;
-  }
-  if (interruptedAudio) {
-    sendEvent({ type: "output_audio_buffer.clear" });
-    activeAudioResponseId = null;
-  }
-  if (interruptedResponse || interruptedAudio) {
-    resetSpokenAudioHighlightState();
-    resetRealtimeSpokenSubtitles({ clearVisible: spokenSubtitlesEnabled() });
-  }
-
   setStatus("Thinking", "live");
-  clientLog("realtime_text_sent", {
-    length: text.length,
-    interruptedResponse,
-    interruptedAudio,
+  liveTypedTurnPending = true;
+  clientLog("live_text_sent", { length: text.length });
+
+  // A typed turn has no microphone transcript. Give Live the exact question and
+  // language before the delegated response so its spoken answer follows the caller.
+  const language = detectUiLanguageFromText(text) === "fr" ? "French" : "English";
+  activeUiLanguage = language === "French" ? "fr" : "en";
+  lastUserTranscript = text;
+  sendEvent({
+    type: "session.thinking.append",
+    delegation_id: null,
+    event_id: `typed_context_${Date.now()}`,
+    content: `The caller typed this ${language} question: ${text.slice(0, 600)}. Answer this turn in ${language}.`,
   });
 
   const inputSent = sendEvent({
-    type: "conversation.item.create",
+    type: "response.item.create",
     item: {
       type: "message",
       role: "user",
@@ -14230,8 +14245,8 @@ function sendTypedRealtimeTurn(text, { createResponse = true } = {}) {
   });
   const responseSent = !createResponse || sendEvent({ type: "response.create" });
   if (!inputSent || !responseSent) {
-    setStatus("Realtime text error", "error");
-    clientLog("realtime_text_error", { error: "data channel is not open" }, "error");
+    setStatus("Live text error", "error");
+    clientLog("live_text_error", { error: "data channel is not open" }, "error");
   }
 }
 
@@ -14340,6 +14355,11 @@ function searchFailedWithNothingToShow(toolOutput, { hadContent = !resultsPanel.
 }
 
 async function sendTextChatMessage(text, { source = "typed", imageRef = "" } = {}) {
+  if (text && !imageRef && !activeLookImageRef()) {
+    questionInput.value = text;
+    await sendTextMessage();
+    return;
+  }
   // VOICE-AGENT-158: the second half of this guard is the picture turn. An image with no words is
   // the nominal Look question, so an empty message is only nothing to send when there is no photo
   // behind it either.
@@ -14364,15 +14384,8 @@ async function sendTextChatMessage(text, { source = "typed", imageRef = "" } = {
   const requestAbortController = new AbortController();
   textChatAbortController = requestAbortController;
 
-  if (dc && dc.readyState === "open" && activeResponseId) {
-    sendEvent({ type: "response.cancel" });
-    activeResponseId = null;
-    activeAudioResponseId = null;
-    resetRealtimeSpokenSubtitles({ clearVisible: spokenSubtitlesEnabled() });
-  }
-  if (pc || dc || localStream) {
-    stop();
-  }
+  // A photo is read through the HTTP vision path, but the Live conversation stays
+  // connected so its verified result can be used by the next spoken or typed turn.
 
   textChatInFlight = true;
   updateSessionButtons();
@@ -14481,6 +14494,19 @@ async function sendTextChatMessage(text, { source = "typed", imageRef = "" } = {
       showPersonaBadge();
       showSubtitleText(responseText);
     }
+    // The image was read by the HTTP vision path. Carry only its verified text/result
+    // into the Live conversation so a later spoken or typed follow-up has the referent.
+    if (attachedImageRef && liveSessionReady && dc?.readyState === "open") {
+      const photoContext = [
+        `The user asked about an attached photo: ${transcript}`,
+        ...((output.tool_outputs || []).slice(0, 2).map((toolResult) =>
+          `${toolResult.name}: ${JSON.stringify(compactToolContext(toolResult.args || {}, toolResult.output || {}))}`)),
+        responseText ? `The assistant answered: ${responseText}` : "",
+      ].filter(Boolean).join("\n");
+      sendEvent({ type: "response.item.create", item: {
+        type: "message", role: "user", content: [{ type: "input_text", text: photoContext.slice(0, 12000) }],
+      } });
+    }
     setStatus("Text response", "live");
     clientLog("text_chat_success", {
       model: output.model || "",
@@ -14525,6 +14551,12 @@ async function sendTextMessage() {
     return;
   }
 
+  // A request to change only the form already on screen is a local UI action,
+  // including when the typed conversation otherwise runs through Live.
+  if (text && !agentAboutIntent(text) && !armedLookImageRef() && handleTypedRepresentationRequest(text)) {
+    return;
+  }
+
   // VOICE-AGENT-183. A photo that has been attached but not yet asked about owns this
   // submission, words or not: attaching filed the image, and THIS is the moment the user asks
   // about it. It comes before everything below, because everything below assumes the photo has
@@ -14532,8 +14564,7 @@ async function sendTextMessage() {
   if (agentAboutIntent(text)) {
     // An explicit presentation is not a question about the attached picture.
     if (!canSendTypedRealtimeTurn()) {
-      await sendTextChatMessage(text, { source: "typed" });
-      return;
+      // The Live backend can answer this in the same conversation.
     }
   } else if (armedLookImageRef()) {
     const voicePath = sessionRunning && dc?.readyState === "open";
@@ -14570,7 +14601,7 @@ async function sendTextMessage() {
     syncQuestionInputUi();
     lastUserTranscript = text;
     activeUiLanguage = detectUiLanguageFromText(text);
-    if (dc?.readyState === "open") {
+    if (liveSessionReady && dc?.readyState === "open") {
       addRetainedContext({ type: "user", text });
       sendTypedRealtimeTurn(text);
     } else {
@@ -14581,7 +14612,27 @@ async function sendTextMessage() {
     return;
   }
 
-  await sendTextChatMessage(text, { source: "typed" });
+  if (text) {
+    questionInput.value = "";
+    syncQuestionInputUi();
+    lastUserTranscript = text;
+    activeUiLanguage = detectUiLanguageFromText(text);
+    pendingRealtimeTextTurns.push(text);
+    if (!sessionRunning) {
+      userMicrophoneOpen = false;
+      try {
+        await start({ textOnly: true });
+      } catch (error) {
+        pendingRealtimeTextTurns = [];
+        cleanupConnection();
+        setSessionRunning(false);
+        setStatus("Text start failed", "error");
+        clientLog("live_text_start_error", { message: error.message }, "error");
+        throw error;
+      }
+    }
+    setStatus("Connecting for reply", "live");
+  }
 }
 
 function loadRetainedContext() {
@@ -14713,7 +14764,7 @@ function seedRetainedContext(reason) {
   }
 
   sendEvent({
-    type: "conversation.item.create",
+    type: "response.item.create",
     item: {
       type: "message",
       role: "user",
@@ -14804,32 +14855,7 @@ function clearDisconnectWatchdog() {
 }
 
 function sendKeepAlivePing() {
-  if (!dc || dc.readyState !== "open") {
-    return;
-  }
-  try {
-    // session.update merges with the current session config, so passing
-    // the (unchanged) session.type acts as a true no-op while satisfying
-    // the OpenAI Realtime API's schema validation. Sending it on a fixed
-    // cadence keeps the data channel (and its underlying SCTP/DTLS/UDP
-    // path) actively exchanging packets, preventing NAT mapping
-    // expiration and Firefox's ICE consent freshness timeout (~15s) from
-    // declaring the peer connection "disconnected" during silent periods
-    // (post-response audio playout, in-flight tool calls, background
-    // tab/blurred window).
-    dc.send(
-      JSON.stringify({
-        type: "session.update",
-        session: { type: "realtime" },
-      })
-    );
-  } catch (error) {
-    clientLog(
-      "keepalive_send_error",
-      { name: error.name, message: error.message },
-      "error"
-    );
-  }
+  // Live has no harmless session update. ICE consent keeps the media path alive.
 }
 
 function createKeepAliveWorker() {
@@ -15073,9 +15099,24 @@ function cleanupConnection() {
   dc?.close();
   pc?.close();
   localStream?.getTracks().forEach((track) => track.stop());
+  liveSilenceTrack?.stop();
+  liveSilenceSource?.stop();
+  liveSilenceContext?.close().catch(() => {});
+  liveSilenceTrack = null;
+  liveSilenceSource = null;
+  liveSilenceContext = null;
   clearRemoteAudioOutput();
   dc = undefined;
   pc = undefined;
+  liveAudioSender = null;
+  liveSessionReady = false;
+  clearTimeout(liveInputTranscriptTimer);
+  clearTimeout(liveOutputTranscriptTimer);
+  liveInputTranscript = "";
+  liveOutputTranscript = "";
+  liveBackendText = "";
+  liveBackendHadTool = false;
+  liveTypedTurnPending = false;
   localStream = undefined;
   localAudioTrack = undefined;
   activeResponseId = null;
@@ -15159,7 +15200,7 @@ function scheduleReconnect(reason, delayMs = 1500) {
     }
     reconnectInProgress = true;
     cleanupConnection();
-    start({ reconnecting: true }).catch((error) => {
+    start({ reconnecting: true, textOnly: !userMicrophoneOpen }).catch((error) => {
       clientLog("reconnect_failed", { name: error.name, message: error.message }, "error");
       setStatus("Disconnected", "error");
       setSessionRunning(false);
@@ -15511,7 +15552,7 @@ function setMicrophoneEnabled(enabled) {
 
 function canEnableMicrophone() {
   // VOICE-AGENT-207: a playing video keeps the mic shut, or its soundtrack becomes turns.
-  return userMicrophoneOpen && toolCallsInFlight === 0 && !awaitingToolResponse && !videoModalOpen;
+  return userMicrophoneOpen && !videoModalOpen;
 }
 
 function syncMicrophone(reason) {
@@ -15527,54 +15568,44 @@ function syncMicrophone(reason) {
   });
 }
 
-function toggleMicrophone() {
+async function toggleMicrophone() {
   if (!sessionRunning) {
-    if (dictationActive) {
-      stopIdleDictation("manual");
-      return;
-    }
-    // Supersede any in-flight transcription / text answer (or typed text) so a click
-    // starts a fresh question immediately instead of waiting for the previous answer.
-    if (dictationTranscribing || textChatInFlight || hasQuestionText()) {
-      cancelIdleDictation("superseded by new dictation");
-      cancelAssistantOutput("superseded by new dictation");
-      questionInput.value = "";
-      syncQuestionInputUi();
-    }
-    startIdleDictation().catch((error) => {
-      const permissionDenied =
-        error.name === "NotAllowedError" ||
-        error.name === "SecurityError" ||
-        error.message.toLowerCase().includes("permission denied");
-
-      if (permissionDenied) {
-        setStatus("Microphone permission denied", "error");
-        clientLog("dictation_microphone_permission_denied", {
-          name: error.name,
-          message: error.message,
-        }, "error");
-        log(
-          "microphone permission denied",
-          "Allow microphone access for this site, or open http://127.0.0.1:3000 in Chrome/Edge and allow the microphone prompt."
-        );
-        return;
-      }
-
-      const unsupported =
-        error.message.toLowerCase().includes("not supported") ||
-        error.message.toLowerCase().includes("requires https") ||
-        error.message.toLowerCase().includes("format not supported");
-      setStatus(unsupported ? "Dictation not supported here" : "Dictation failed", "error");
-      clientLog("dictation_start_error", { name: error.name, message: error.message }, "error");
-      log("dictation start error", error.message);
+    userMicrophoneOpen = true;
+    start().catch((error) => {
+      setStatus("Voice start failed", "error");
+      clientLog("live_voice_start_error", { message: error.message }, "error");
+      cleanupConnection();
+      setSessionRunning(false);
     });
     return;
   }
 
-  if (!localAudioTrack) {
-    return;
-  }
   userMicrophoneOpen = !userMicrophoneOpen;
+  if (!userMicrophoneOpen && liveAudioSender && liveSilenceTrack) {
+    await liveAudioSender.replaceTrack(liveSilenceTrack);
+    localStream?.getTracks().forEach((track) => track.stop());
+    localStream = undefined;
+    localAudioTrack = undefined;
+  }
+  if (userMicrophoneOpen && !localAudioTrack) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+        echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+      } });
+      if (!sessionRunning || !liveAudioSender) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      localStream = stream;
+      localAudioTrack = stream.getAudioTracks()[0];
+      await liveAudioSender.replaceTrack(localAudioTrack);
+      attachTrackDiagnostics(localAudioTrack, "microphone");
+    } catch (error) {
+      userMicrophoneOpen = false;
+      setStatus("Microphone unavailable", "error");
+      clientLog("live_microphone_error", { message: error.message }, "error");
+    }
+  }
   syncMicrophone("manual microphone toggle");
   log("microphone switch", userMicrophoneOpen ? "open" : "closed");
 }
@@ -17436,7 +17467,7 @@ function parseFunctionCallArgs(item) {
 
 function sendFunctionCallOutput(callId, output) {
   return sendEvent({
-    type: "conversation.item.create",
+    type: "response.item.create",
     item: {
       type: "function_call_output",
       call_id: callId,
@@ -17511,22 +17542,9 @@ const HOLDING_LINE_DELAY_MS = 900;
 const TOOL_HOLDING_LINE_DELAY_MS = 2500;
 
 function speakHoldingLine(reason) {
-  // Never talk over the model. If anything is streaming, the wait is already covered, and a
-  // second voice on top of the first is worse than the silence this exists to fill.
-  if (activeResponseId || activeAudioResponseId) {
-    clientLog("holding_line_skipped", { reason, reason_skipped: "response already active" });
-    return;
-  }
-  const sent = sendEvent({
-    type: "response.create",
-    response: {
-      conversation: "none",
-      metadata: { purpose: "holding_line", reason },
-      output_modalities: ["audio"],
-      instructions: HOLDING_LINE_INSTRUCTIONS,
-    },
-  });
-  clientLog("holding_line", { reason, sent: Boolean(sent) });
+  // Live manages its own speech while delegated work runs. A response.create here
+  // would start a second backend task, not a short out-of-band audio line.
+  clientLog("holding_line_skipped", { reason, reason_skipped: "Live manages speech" });
 }
 
 // Scheduled, never immediate: it must not race the response.cancel sent just before it (the
@@ -17784,7 +17802,8 @@ async function handleDescribeAgentCall(item, args) {
     if (!response.ok) throw new Error("Assistant presentation unavailable");
     const body = await response.json();
     instructions = body.instructions;
-    output = { response_kind: "agent-about", soul: body.soul, topics: body.topics };
+    output = { response_kind: "agent-about", soul: body.soul, topics: body.topics,
+      presentation_instructions: instructions };
     clientLog("agent_about_ready", { soul: body.soul, topics: body.topics, call_id: item.call_id });
   } catch (error) {
     clientLog("agent_about_error", { error: error.message, call_id: item.call_id }, "error");
@@ -17801,9 +17820,7 @@ async function handleDescribeAgentCall(item, args) {
   }
   awaitingToolResponse = true;
   sendFunctionCallOutput(item.call_id, output);
-  requestRealtimeResponseAfterToolOutput({ type: "response.create", response: {
-    instructions, tools: [], tool_choice: "none", metadata: { purpose: "agent_about", request_id: item.call_id },
-  } });
+  requestRealtimeResponseAfterToolOutput();
   scheduleToolResponseWatchdog();
   syncMicrophone("assistant presentation ready");
 }
@@ -18676,6 +18693,104 @@ async function handleServerEvent(event) {
   log(event.type, event);
   clientLog("realtime_event", summarizeRealtimeEvent(event), event.type === "error" ? "error" : "info");
 
+  if (event.type === "session.started") {
+    liveSessionReady = true;
+    setStatus("Connected", "live");
+    seedRetainedContext("new Live session");
+    const queued = pendingRealtimeTextTurns.splice(0);
+    for (const [index, text] of queued.entries()) {
+      addRetainedContext({ type: "user", text });
+      sendTypedRealtimeTurn(text, { createResponse: index === queued.length - 1 });
+    }
+    if (pendingReconnectResume) resumeDroppedAnswer();
+    return;
+  }
+  if (event.type === "session.closed") {
+    clientLog("live_session_closed", { usage: event.usage || null });
+    cleanupConnection();
+    handledCallIds.clear();
+    pendingReconnectResume = null;
+    setSessionRunning(false);
+    setStatus("Idle");
+    return;
+  }
+  if (event.type === "session.input_transcript.delta") {
+    if (!liveInputTranscript) userTurnSerial += 1;
+    liveInputTranscript += event.delta || "";
+    lastUserTranscript = liveInputTranscript;
+    activeUiLanguage = detectUiLanguageFromText(liveInputTranscript);
+    showUserSubtitleText(liveInputTranscript);
+    clearTimeout(liveInputTranscriptTimer);
+    liveInputTranscriptTimer = window.setTimeout(() => {
+      const transcript = liveInputTranscript.trim();
+      liveInputTranscript = "";
+      if (!transcript || isAsrPromptEcho(transcript)) return;
+      lastUserTranscript = transcript;
+      activeUiLanguage = detectUiLanguageFromText(transcript);
+      addRetainedContext({ type: "user", text: transcript });
+      clientLog("user_transcript", { transcript, source: "live" });
+      if (!agentAboutIntent(transcript)) startArmedLookTurnFromTranscript(transcript);
+    }, 900);
+    return;
+  }
+  if (event.type === "session.output_transcript.delta") {
+    const delta = event.delta || "";
+    liveOutputTranscript += delta;
+    if (liveTypedTurnPending || !speakerOutputEnabled || spokenSubtitlesEnabled()) {
+      showSubtitleText(liveOutputTranscript);
+    }
+    syncSpokenCardHighlightFromTranscriptDelta(delta);
+    showPersonaBadge();
+    clearTimeout(liveOutputTranscriptTimer);
+    liveOutputTranscriptTimer = window.setTimeout(() => {
+      const transcript = liveOutputTranscript.trim();
+      liveOutputTranscript = "";
+      if (transcript) {
+        addRetainedContext({ type: "assistant", text: transcript });
+        clientLog("assistant_transcript", { transcript, source: "live" });
+        liveTypedTurnPending = false;
+      }
+      hidePersonaBadge();
+    }, 1100);
+    return;
+  }
+  if (event.type === "response.event") {
+    const nested = event.event || {};
+    if (nested.type === "response.output_text.delta") {
+      liveBackendText += nested.delta || "";
+    } else if (nested.type === "response.output_text.done" && !liveBackendText) {
+      liveBackendText = nested.text || "";
+    } else if (nested.type === "response.output_item.done" && nested.item?.type === "message" && !liveBackendText) {
+      liveBackendText = (nested.item.content || [])
+        .filter((part) => part.type === "output_text")
+        .map((part) => part.text || "")
+        .join("\n");
+    }
+    if (nested.type === "response.output_item.done" && nested.item?.type === "function_call") {
+      liveBackendHadTool = true;
+      await handleFunctionCall(nested.item);
+    } else if (nested.type === "response.completed" || nested.type === "response.failed") {
+      if (nested.type === "response.failed") {
+        setStatus("Task failed", "error");
+        clientLog("live_backend_failed", { response: nested.response || null }, "error");
+      } else {
+        const answer = liveBackendText.trim();
+        if (answer && (liveTypedTurnPending || !speakerOutputEnabled)) {
+          showSubtitleText(answer);
+        }
+        if (answer && liveTypedTurnPending && !liveBackendHadTool) {
+          sendEvent({ type: "session.commentary.append", delegation_id: null,
+            event_id: `typed_answer_${Date.now()}`,
+            content: `Answer the caller's ${activeUiLanguage === "fr" ? "French" : "English"} question in that language, using this verified answer: ${answer.slice(0, 1350)}` });
+        }
+        liveBackendText = "";
+        liveBackendHadTool = false;
+        setStatus("Connected", "live");
+      }
+    }
+    return;
+  }
+
   if (event.type === "response.output_item.added" && event.item?.id && event.response_id) {
     agentAboutItemResponseIds.set(event.item.id, event.response_id);
     if (agentAboutItemResponseIds.size > 128) agentAboutItemResponseIds.delete(agentAboutItemResponseIds.keys().next().value);
@@ -18871,12 +18986,38 @@ async function handleServerEvent(event) {
   }
 }
 
-async function start({ reconnecting = false } = {}) {
+async function attachSilentLiveAudio(sender) {
+  const AudioContext = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContext) throw new Error("This browser cannot create a Live audio track.");
+  const context = new AudioContext();
+  const oscillator = context.createOscillator();
+  const gain = context.createGain();
+  const destination = context.createMediaStreamDestination();
+  gain.gain.value = 0;
+  oscillator.connect(gain).connect(destination);
+  oscillator.start();
+  const track = destination.stream.getAudioTracks()[0];
+  await context.resume();
+  await sender.replaceTrack(track);
+  liveSilenceContext = context;
+  liveSilenceSource = oscillator;
+  liveSilenceTrack = track;
+}
+
+async function start({ reconnecting = false, textOnly = false } = {}) {
   // VOICE-AGENT-277: the demo asks for the visitor's OpenAI key before the first session.
-  if (!reconnecting && !requireOpenAIKey(() => startButton.click())) {
+  if (!reconnecting && !requireOpenAIKey(() => {
+    start({ reconnecting: false, textOnly }).catch((error) => {
+      setStatus("Start failed", "error");
+      clientLog("live_start_error", { message: error.message }, "error");
+      cleanupConnection();
+      setSessionRunning(false);
+    });
+  })) {
     return;
   }
   dismissLaunchShowcase();
+  if (!reconnecting && !textOnly) userMicrophoneOpen = true;
   if (dictationActive || dictationTranscribing) {
     cancelIdleDictation("start voice session");
   }
@@ -18889,7 +19030,7 @@ async function start({ reconnecting = false } = {}) {
   }
   setSessionRunning(true);
   handledCallIds.clear();
-  setStatus(reconnecting ? "Reconnecting" : "Requesting microphone");
+  setStatus(reconnecting ? "Reconnecting" : textOnly ? "Connecting" : "Requesting microphone");
   clientLog("realtime_support", {
     ...realtimeSupportSnapshot(reconnecting ? "reconnect start" : "start"),
     structuredCardFocusRequested: structuredCardFocusRequested(),
@@ -18905,7 +19046,7 @@ async function start({ reconnecting = false } = {}) {
     setSessionRunning(false);
     throw new Error(message);
   }
-  if (!navigator.mediaDevices?.getUserMedia) {
+  if (!textOnly && !navigator.mediaDevices?.getUserMedia) {
     setSessionRunning(false);
     throw new Error("Microphone is not supported in this browser. Use typed questions here, or use voice on iPhone Safari.");
   }
@@ -18913,6 +19054,10 @@ async function start({ reconnecting = false } = {}) {
   const generation = ++connectionGeneration;
   const nextPc = new PeerConnection();
   pc = nextPc;
+  liveSessionReady = false;
+  // Negotiate audio without requiring microphone permission for a typed first turn.
+  liveAudioSender = nextPc.addTransceiver("audio", { direction: "sendrecv" }).sender;
+  await attachSilentLiveAudio(liveAudioSender);
   nextPc.addEventListener("connectionstatechange", () => {
     if (generation !== connectionGeneration) {
       return;
@@ -18996,6 +19141,7 @@ async function start({ reconnecting = false } = {}) {
       return;
     }
     remoteAudio.srcObject = event.streams[0];
+    remoteAudio.muted = !speakerOutputEnabled;
     clientLog("remote_audio_track", { streams: event.streams.length });
     event.streams[0]?.getAudioTracks().forEach((track) => attachTrackDiagnostics(track, "remote audio"));
   };
@@ -19006,23 +19152,8 @@ async function start({ reconnecting = false } = {}) {
     if (generation !== connectionGeneration) {
       return;
     }
-    setStatus("Connected", "live");
     log("data channel open");
     clientLog("data_channel_open");
-    startKeepAlive();
-    seedRetainedContext(reconnecting ? "reconnect" : "new session");
-    const queuedTextTurns = pendingRealtimeTextTurns.splice(0);
-    for (const [index, queuedText] of queuedTextTurns.entries()) {
-      addRetainedContext({ type: "user", text: queuedText });
-      sendTypedRealtimeTurn(queuedText, { createResponse: index === queuedTextTurns.length - 1 });
-    }
-    if (reconnecting && pendingReconnectResume) {
-      window.setTimeout(() => {
-        if (generation === connectionGeneration) {
-          resumeDroppedAnswer();
-        }
-      }, 750);
-    }
   });
   nextDc.addEventListener("close", () => {
     if (generation !== connectionGeneration) {
@@ -19048,6 +19179,7 @@ async function start({ reconnecting = false } = {}) {
     });
   });
 
+  if (!textOnly && userMicrophoneOpen) {
   const nextLocalStream = await navigator.mediaDevices.getUserMedia({
     audio: {
       echoCancellation: true,
@@ -19069,12 +19201,29 @@ async function start({ reconnecting = false } = {}) {
   });
   attachTrackDiagnostics(localAudioTrack, "microphone");
   syncMicrophone("microphone track acquired");
-  nextPc.addTrack(localAudioTrack, nextLocalStream);
+  await liveAudioSender.replaceTrack(localAudioTrack);
+  }
 
   const offer = await nextPc.createOffer();
   await nextPc.setLocalDescription(offer);
+  if (nextPc.iceGatheringState !== "complete") {
+    await new Promise((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        nextPc.removeEventListener("icegatheringstatechange", onGathered);
+        reject(new Error("Timed out gathering WebRTC candidates"));
+      }, 10000);
+      function onGathered() {
+        if (nextPc.iceGatheringState !== "complete") return;
+        clearTimeout(timeout);
+        nextPc.removeEventListener("icegatheringstatechange", onGathered);
+        resolve();
+      }
+      nextPc.addEventListener("icegatheringstatechange", onGathered);
+      onGathered();
+    });
+  }
 
-  setStatus("Creating Realtime call");
+  setStatus("Creating Live call");
   structuredCardFocusActive = false;
   spokenSubtitlesActive = false;
   userTranscriptSubtitlesActive = false;
@@ -19083,7 +19232,7 @@ async function start({ reconnecting = false } = {}) {
     headers: {
       "Content-Type": "application/sdp",
     },
-    body: offer.sdp,
+    body: nextPc.localDescription?.sdp || offer.sdp,
   });
 
   const answerSdp = await sdpResponse.text();
@@ -19129,7 +19278,21 @@ function stop() {
   clearLookCaptureHold();
   clearReconnectTimer();
   releaseWakeLock("stop");
-  cleanupConnection();
+  if (liveSessionReady && dc?.readyState === "open") {
+    const closingChannel = dc;
+    sendEvent({ type: "session.close" });
+    window.setTimeout(() => {
+      if (dc === closingChannel) {
+        cleanupConnection();
+        setSessionRunning(false);
+        setStatus("Idle");
+      }
+    }, 15000);
+    setStatus("Finishing conversation");
+    return;
+  } else {
+    cleanupConnection();
+  }
   handledCallIds.clear();
   pendingReconnectResume = null;
   setSessionRunning(false);
@@ -19858,6 +20021,7 @@ setupTaskModelSettings();
 startButton.addEventListener("click", () => {
   start().catch((error) => {
     pendingRealtimeTextTurns = [];
+    cleanupConnection();
     setSessionRunning(false);
     const permissionDenied =
       error.name === "NotAllowedError" ||
@@ -19886,6 +20050,15 @@ startButton.addEventListener("click", () => {
 
 stopButton.addEventListener("click", stop);
 microphoneToggleButton.addEventListener("click", toggleMicrophone);
+speakerToggleButton?.addEventListener("click", () => {
+  speakerOutputEnabled = !speakerOutputEnabled;
+  remoteAudio.muted = !speakerOutputEnabled;
+  speakerToggleButton.classList.toggle("isClosed", !speakerOutputEnabled);
+  speakerToggleButton.setAttribute("aria-pressed", String(speakerOutputEnabled));
+  speakerToggleButton.setAttribute("aria-label", speakerOutputEnabled ? "Audio output on" : "Audio output off");
+  speakerToggleButton.title = speakerOutputEnabled ? "Audio output on" : "Audio output off";
+  clientLog("live_speaker_toggle", { enabled: speakerOutputEnabled });
+});
 lookToggleButton.addEventListener("click", toggleLook);
 // VOICE-AGENT-158: the Look wiring. The two file inputs share one handler and are told apart by
 // the source recorded on them when they were opened, so a third entry in LOOK_MENU_ITEMS needs

@@ -165,12 +165,14 @@ let lastUserTranscript="", activeUiLanguage="en", photo="armed-photo", loading=0
 let agentAboutGeneration=1, connectionGeneration=7, toolCallsInFlight=0, awaitingToolResponse=false;
 let realtimeSessionSoul="scholar", activePersona={slug:"chatterbox"}, lastRequest=null, invalidate=false;
 let userTurnSerial=0, searchOnScreen=null;
+let sessionRunning=false, userMicrophoneOpen=true, pendingRealtimeTextTurns=[], startOptions=[];
 const questionInput={value:""}, resultsPanel={hidden:true}, lookAttachedImage={objectUrl:"fixture"};
 const retained=[], originalFilm={id:123}; let currentFilm=originalFilm;
 function activeLookImageRef(){return photo;}
 function armedLookImageRef(){looked++;return photo;}
 function consumeArmedLookImage(){throw Error("photo consumed");}
 function canSendTypedRealtimeTurn(){return false;}
+async function start(options){startOptions.push(options);sessionRunning=true;}
 function requireOpenAIKey(){return true;}  // VOICE-AGENT-277: owner instance, no key gate
 function handleTypedRepresentationRequest(){return false;}
 function cancelTextChatOutput(){}
@@ -200,12 +202,16 @@ async function fetch(url,options){lastRequest=JSON.parse(options.body);if(invali
     questionInput.value="Who are you?";
     await sendTextMessage();
     assert.equal(photo,"armed-photo");assert.equal(looked,0);assert.equal(loading,0);
-    assert.equal(currentFilm,originalFilm);assert.equal(lastRequest.imageRef,"");
+    assert.equal(currentFilm,originalFilm);
+    assert.equal(pendingRealtimeTextTurns.at(-1),"Who are you?");
+    assert.deepEqual(startOptions.at(-1),{textOnly:true});
+    assert.equal(userMicrophoneOpen,false);
+    sessionRunning=false;
   }
   dc={readyState:"open"};sent=[];
   await handleDescribeAgentCall({call_id:"fixture"},{question:"What are your sources?",topics:["sources"]});
-  assert.equal(lastRequest.soul,"scholar");assert.equal(sent[1].response.instructions,"scholar presentation");
-  assert.deepEqual(sent[1].response.tools,[]);assert.equal(toolCallsInFlight,0);assert.equal(currentFilm,originalFilm);
+  assert.equal(lastRequest.soul,"scholar");assert.equal(sent[0].output.presentation_instructions,"scholar presentation");
+  assert.equal(sent[1],undefined);assert.equal(toolCallsInFlight,0);assert.equal(currentFilm,originalFilm);
   invalidate=true;sent=[];
   await handleDescribeAgentCall({call_id:"stale"},{question:"What are your sources?",topics:["sources"]});
   assert.deepEqual(sent,[{id:"stale",output:{cancelled:true}}]);assert.equal(toolCallsInFlight,0);

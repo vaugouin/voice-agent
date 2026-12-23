@@ -776,6 +776,7 @@ REALTIME_VOICES = {
 }
 DEFAULT_REALTIME_VOICE = "ash"
 DEFAULT_REALTIME_MODEL = "gpt-realtime-2.1"
+DEFAULT_LIVE_MODEL = "gpt-live-1.2"
 # LLM-TASKS-009: gpt-4o-transcribe is shut off by OpenAI on 2027-02-26. gpt-transcribe serves
 # both paths (the Realtime session block and the /audio/transcriptions file endpoint), which
 # gpt-live-transcribe does not: it is offered on Realtime transcription only.
@@ -1905,16 +1906,13 @@ def realtime_turn_detection_config() -> dict[str, Any]:
     }
 
 
-def _log_turn_detection_startup() -> None:
-    """Fourth startup line: the effective turn detection and where it came from."""
-    mode, eagerness, source = _realtime_turn_detection_choice()
-    detail = (f"eagerness {eagerness}" if mode == "semantic_vad"
-              else "threshold 0.5, padding 800 ms, silence 700 ms")
-    print(f"[voice-agent] turn detection: {mode} ({detail}, from {source}); "
-          "REALTIME_TURN_DETECTION=server_vad reverts on restart", flush=True)
-
-
-_log_turn_detection_startup()
+print(
+    "[voice-agent] Live model: "
+    + (os.getenv("OPENAI_LIVE_MODEL", DEFAULT_LIVE_MODEL).strip() or DEFAULT_LIVE_MODEL)
+    + "; Responses delegation: "
+    + (os.getenv("OPENAI_TEXT_MODEL", "gpt-6-sol").strip() or "gpt-6-sol"),
+    flush=True,
+)
 
 
 def structured_card_focus_enabled(request: Request) -> bool:
@@ -3462,6 +3460,49 @@ def realtime_session_config(
     }
 
 
+def live_session_config(
+    voice: str = DEFAULT_REALTIME_VOICE,
+    *,
+    structured_card_focus: bool = True,
+    soul: Soul | None = None,
+) -> dict[str, Any]:
+    """Split the spoken Live prompt from the existing grounded tool workflow.
+
+    The Responses backend owns the tools. Keep the older Realtime configuration as the
+    source of the operational prompt and tool definitions, including bench coverage.
+    """
+    active_soul = soul or resolve_soul()
+    backend = realtime_session_config(
+        voice, structured_card_focus=structured_card_focus, soul=active_soul
+    )
+    tools = [{**tool, "strict": False} for tool in backend["tools"]]
+    live_instructions = (
+        soul_instructions(active_soul)
+        + " " + persona_length_instructions(active_soul, spoken=True)
+        + " Speak naturally and briefly. Stop speaking when interrupted and listen. "
+        "Delegate cinema, movie, television, people, database, result, detail, "
+        "picture, and on-screen action requests to the backend. Delegate follow-up "
+        "questions, corrections, and requests to change the result view as well. "
+        "The backend has the catalogue tools and grounding rules. Use its findings "
+        "to answer in the user's language. Never invent database facts or identifiers."
+    )
+    return {
+        "model": os.getenv("OPENAI_LIVE_MODEL", DEFAULT_LIVE_MODEL).strip() or DEFAULT_LIVE_MODEL,
+        "instructions": live_instructions,
+        "audio": {"output": {"voice": backend["audio"]["output"]["voice"]}},
+        "delegation": {
+            "type": "responses",
+            "responses": {
+                "model": os.getenv("OPENAI_TEXT_MODEL", "gpt-6-sol").strip() or "gpt-6-sol",
+                "instructions": backend["instructions"],
+                "tools": tools,
+                "tool_choice": "auto",
+                "parallel_tool_calls": False,
+            },
+        },
+    }
+
+
 def text_tool_definitions() -> list[dict[str, Any]]:
     return [
         {
@@ -3640,7 +3681,7 @@ async def _check_openai_key_with_openai(strkey: str) -> list[str]:
             "error": f"OpenAI answered {response.status_code}; try again."})
     available = {str(item.get("id")) for item in (response.json().get("data") or []) if isinstance(item, dict)}
     wanted = {
-        os.getenv("OPENAI_REALTIME_MODEL", DEFAULT_REALTIME_MODEL).strip() or DEFAULT_REALTIME_MODEL,
+        os.getenv("OPENAI_LIVE_MODEL", DEFAULT_LIVE_MODEL).strip() or DEFAULT_LIVE_MODEL,
         os.getenv("OPENAI_TEXT_MODEL", "gpt-6-sol"),
     }
     missing = sorted(model for model in wanted if model and model not in available)
@@ -3919,7 +3960,7 @@ async def get_task_models() -> JSONResponse:
 
 
 @app.post("/session", response_class=PlainTextResponse)
-async def create_realtime_session(request: Request) -> PlainTextResponse:
+async def create_live_session(request: Request) -> PlainTextResponse:
     api_key = require_openai_api_key()  # VOICE-AGENT-277
 
     sdp = (await request.body()).decode("utf-8")
@@ -3934,18 +3975,14 @@ async def create_realtime_session(request: Request) -> PlainTextResponse:
     active_soul = request_soul(request)
     voice = request_voice(request, active_soul)
 
-    body, boundary = multipart_form_data(
-        {
-            "sdp": sdp,
-            "session": json.dumps(
-                realtime_session_config(
-                    voice,
-                    structured_card_focus=use_structured_card_focus,
-                    soul=active_soul,
-                )
-            ),
-        }
-    )
+    body = {
+        "session": live_session_config(
+            voice,
+            structured_card_focus=use_structured_card_focus,
+            soul=active_soul,
+        ),
+        "transport": {"type": "webrtc", "sdp": sdp},
+    }
     # Without this line a recorded voice test cannot say WHICH character answered, which makes
     # the persona comparison uninterpretable after the fact (same lesson as VOICE-AGENT-096).
     write_client_log(
@@ -3960,17 +3997,23 @@ async def create_realtime_session(request: Request) -> PlainTextResponse:
 
     async with httpx.AsyncClient(timeout=30) as client:
         response = await client.post(
-            "https://api.openai.com/v1/realtime/calls",
+            "https://api.openai.com/v1/live/sessions",
             headers={
                 "Authorization": f"Bearer {api_key}",
-                "Content-Type": f"multipart/form-data; boundary={boundary}",
             },
-            content=body,
+            json=body,
         )
 
-    answer_sdp = response.text
     if response.status_code >= 400:
-        raise HTTPException(status_code=response.status_code, detail=answer_sdp)
+        raise HTTPException(status_code=response.status_code, detail=response.text)
+    try:
+        live_answer = response.json()
+        answer_sdp = live_answer["transport"]["sdp"]
+        session_id = live_answer["session"]["id"]
+        if not isinstance(answer_sdp, str) or not answer_sdp.strip():
+            raise ValueError("Missing SDP answer")
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=502, detail="Invalid Live session response") from exc
 
     headers = {
         "X-Agent-Soul": active_soul.slug,
@@ -3978,9 +4021,8 @@ async def create_realtime_session(request: Request) -> PlainTextResponse:
         "X-Spoken-Subtitles": "1" if use_spoken_subtitles else "0",
         "X-User-Transcript-Subtitles": "1" if use_user_transcript_subtitles else "0",
     }
-    location = response.headers.get("Location")
-    if location:
-        headers["X-OpenAI-Call-ID"] = location.rsplit("/", 1)[-1]
+    if isinstance(session_id, str) and session_id:
+        headers["X-OpenAI-Call-ID"] = session_id
 
     return PlainTextResponse(answer_sdp, media_type="application/sdp", headers=headers)
 
