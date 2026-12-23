@@ -34,21 +34,6 @@
               <path d="M4 17h16" />
             </svg>
           </button>
-          <div class="sessionButtonSlot">
-            <button id="startButton" type="button" aria-label="Start conversation" title="Start conversation">
-              <svg class="sessionPowerIcon" aria-hidden="true" viewBox="0 0 24 24">
-                <path d="M12 2v10" />
-                <path d="M6.5 5.5a9 9 0 1 0 11 0" />
-              </svg>
-            </button>
-            <button id="stopButton" type="button" aria-label="End voice session" title="End voice session" hidden>
-              <svg class="sessionPowerIcon" aria-hidden="true" viewBox="0 0 24 24">
-                <path d="M12 2v10" />
-                <path d="M6.5 5.5a9 9 0 1 0 11 0" />
-              </svg>
-            </button>
-            <kbd class="keyHint" aria-hidden="true">T</kbd>
-          </div>
           <div class="speakerButtonSlot">
             <button id="speakerToggleButton" class="iconButton speakerToggleButton" type="button" aria-label="Audio output on" title="Audio output on" aria-pressed="true">
               <span class="speakerStateIcon" aria-hidden="true">
@@ -225,6 +210,16 @@
       </div>
 
       <nav id="appMenuIndexScreen" class="appMenuScreen appMenuIndex" aria-label="Menu sections" data-app-menu-screen="index">
+        <button id="stopButton" class="appMenuNavItem" type="button" hidden>
+          <span>
+            <strong>End session</strong>
+            <span>Disconnect Live and keep the results.</span>
+          </span>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M12 2v10" />
+            <path d="M6.5 5.5a9 9 0 1 0 11 0" />
+          </svg>
+        </button>
         <button id="appMenuSettingsButton" class="appMenuNavItem" type="button" aria-controls="appMenuSettingsScreen">
           <span>
             <strong>Settings</strong>

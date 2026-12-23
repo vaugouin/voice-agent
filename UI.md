@@ -77,7 +77,6 @@ Element: `.appHeader`, containing the `You talkin' to me?` title.
 The control row is `.controls`. It contains, in order:
 
 - App menu button.
-- Start/Stop button slot.
 - Audio output mouth toggle slot.
 - Microphone open/closed toggle slot.
 - Look button slot (opens the photo source menu).
@@ -87,7 +86,7 @@ The control row is `.controls`. It contains, in order:
 - Submit question button.
 - New conversation button.
 
-The row uses a centered flex layout on wide screens. On phones it forms a compact three-row dock: menu/history/new controls, session/mouth/ear/Look controls, then the full-width text composer. Results stay below the dock.
+The row uses a centered flex layout on wide screens. On phones it forms a compact three-row dock: menu/history/new controls, mouth/ear/Look controls, then the full-width text composer. Results stay below the dock.
 
 ### The three glyph controls: one size, one centring rule (VOICE-AGENT-182)
 
@@ -124,6 +123,7 @@ Elements:
 - `#appMenuBackButton`
 - `#appMenuCloseButton`
 - `#appMenuIndexScreen`
+- `#stopButton` (conditional End session action)
 - `#appMenuSettingsButton`
 - `#appMenuAboutButton`
 - `#appMenuSettingsScreen`
@@ -132,7 +132,7 @@ Elements:
 - `#taskSpeedSetting` / `#taskSpeedPicker`: one `fieldset.taskSpeedGroup` per API task, radios `taskSpeed_<task>` = normal | fast | ultrafast, built by `setupTaskSpeedSettings()`; a change rewrites the `t2s_task_speed` cookie at once (normal removes the task) and logs `task_speed_changed`
 - `#taskModelSetting` / `#taskModelPicker` (providers since 2026-12-15): one `label.taskModelRow` per API task plus `embeddings`, built by `setupTaskModelSettings()` from `GET /tool/models` (the API's `GET /models` cut to the providers whose key is present). The `select` `taskModel_<task>` groups the models by provider (`optgroup` OpenAI, Google, Anthropic), the provider default marked "(default)", and shows the model the task runs with now; there is no "API default" entry. A change rewrites the `t2s_task_model` cookie, logs `task_model_changed` and redraws the picker. A stored choice whose key is gone shows a `.taskModelNote` under its row ("X needs a Google key: using Y instead"). An empty embeddings entry (neither OpenAI nor Google key) shows "Embeddings need an OpenAI or a Google key" with both key pages instead of a drop-down. No catalogue (older API): one note, "The model list is unavailable on this API instance". Redrawn on load, on each opening of the Settings screen, and after a key is saved or forgotten. Title, hint, task names and notes in French when the UI or browser language is French (`taskModelTexts()`)
 
-Purpose: opens a compact right-side drawer with a two-level menu. The index screen shows Settings and About entries; each entry opens its own screen with a Back control.
+Purpose: opens a compact right-side drawer with a two-level menu. The index screen shows Settings and About entries, plus End session while a Live session runs. Settings and About each open their own screen with a Back control.
 
 Default state:
 
@@ -140,6 +140,7 @@ Default state:
 - `#appMenuBackdrop` is hidden.
 - `#appMenuDrawer` is hidden.
 - `#appMenuIndexScreen` is the selected drawer screen.
+- `#stopButton` is hidden until a Live session starts.
 - `#appMenuSettingsScreen` and `#appMenuAboutScreen` are hidden.
 - `body.appMenuOpen` is not present.
 
@@ -155,6 +156,7 @@ Open behavior:
 
 Screen navigation:
 
+- Click `#stopButton` to end the Live session and close the drawer. This keeps the visible results and retained context.
 - Click `#appMenuSettingsButton` to hide the index, show `#appMenuSettingsScreen`, update the title to `Settings`, unhide `#appMenuBackButton`, and move focus to the first Settings control.
 - Click `#appMenuAboutButton` to hide the index, show `#appMenuAboutScreen`, update the title to `About`, unhide `#appMenuBackButton`, and move focus into the About screen or to Back when there is no focusable About control.
 - Click `#appMenuBackButton` to return to the index, hide Back, update the title to `Menu`, and restore focus to the Settings/About entry that opened the screen when it is still connected.
@@ -187,128 +189,18 @@ Settings:
 About:
 
 - Layout: while the About screen is shown the drawer expands to **full-screen at any size** (`.appMenuDrawer:has(#appMenuAboutScreen:not([hidden]))`), and the About content becomes a full-height centered flex column that distributes its blocks to fill the viewport like end-of-film credits (`#appMenuAboutScreen`, `justify-content: space-between`); logo heights scale with viewport height so everything fits, with scroll only as a fallback on very short screens. Settings and the menu index keep the compact right-side drawer.
-- Credits, in order: "Design by A Fistful of Reels" (links to the X profile), "Built with AI agents", "Follow on X, YouTube and TikTok", "Voice via OpenAI Realtime API", "Questions turned into database searches via OpenAI models", and "Picture recognition via OpenAI GPT-6.2 Sol". The search credit names the provider and not a model on purpose: the upstream text tasks run on more than one model (gpt-4o and gpt-6-luna on 2026-10-01) and are being migrated. The last one is the only credit naming a model rather than an API, so it is also the only one that can quietly become false: the photo is read upstream by `fastapi-text2sql`, whose `llm_model_vision` defaults to `gpt-6.2-sol` since 2026-11-23 (`gpt-6-astra` before) and also accepts the other GPT-6 and GPT-5.x models. Re-check it against `strvisionmodeldefault` in the API when the vision model changes.
+- Credits include "Design by A Fistful of Reels" (links to the X profile), "Built with AI agents", "Follow on X, YouTube and TikTok", "Voice and chat via OpenAI GPT Live", "Questions turned into database searches via OpenAI models", and "Picture recognition via OpenAI GPT-6.2 Sol". The last credit names the API's configured vision model and should be checked against `strvisionmodeldefault` when that model changes.
 - Data-sources logo row (`.logoRow--sources`): the official TMDb logo (`static/icons/tmdb-logo.svg`) plus IMDb, Wikipedia, Wikidata, and YouTube (`static/icons/tech/*.svg`, white monochrome).
 - Powered-by logo wall (`.logoRow--tech`): white monochrome brand SVGs under `static/icons/tech/` (including the OpenAI Codex mark from LobeHub). ChromaDB, Uvicorn and SQL use simple original monochrome marks (`chroma.svg` overlapping circles, `uvicorn.svg` bolt, `sql.svg` database cylinder) rather than official brand logos; the PowerShell chip was removed. No `.isTextChip` text fallbacks remain in the wall (the class is still defined for potential future use).
 - Every logo in both rows carries `alt` and `title` set to the tech/source name (tooltip on hover) and is wrapped in an anchor (`target="_blank" rel="noopener noreferrer"`) linking to that project's official website; `.logoRow a` is styled to wrap the image tightly (`display: inline-flex; line-height: 0`) so the link does not change the icon's appearance.
 - Legal attributions (`.aboutLegal`): the required TMDb non-endorsement notice (its logo appears in the sources row), an IMDb courtesy credit, and the Wikipedia (CC BY-SA) / Wikidata (CC0) notice.
 - Copyright line: "© 2026 - A Fistful of Reels".
 
-## Start And Stop Buttons
+## Starting And Ending A Live Session
 
-### Shared Slot
+The toolbar has no session power button. A first typed question starts a Live WebRTC conversation with the ear closed; clicking the ear while idle starts one with microphone input open. The mouth independently controls assistant audio playback. The controls remain available while results are visible.
 
-Elements:
-
-- `#startButton`
-- `#stopButton`
-- parent `.sessionButtonSlot`
-
-Both buttons occupy the same grid cell inside `.sessionButtonSlot`, so only one should be visible at a time. Both are 52px-wide controls. `button[hidden]` uses `display: none`.
-
-### Start Button
-
-Element: `#startButton`
-
-Purpose: starts a GPT Live WebRTC conversation with microphone input open.
-
-Visual:
-
-- Uses a power icon. The mouth beside it is the separate audio output control.
-- Dark background.
-- 52px minimum width.
-- The End button occupies the same slot and uses the same power icon.
-
-Default state after page initialization:
-
-- `sessionRunning = false`
-- `textChatInFlight = false`
-- empty text input
-- Start is visible and enabled.
-- If WebRTC or `navigator.mediaDevices.getUserMedia` is unavailable, Start remains visible but disabled and its title/label explains the missing capability.
-
-Visibility and disabled rules are controlled by `updateSessionButtons()`:
-
-```text
-startButton.hidden = sessionRunning
-startButton.disabled = sessionRunning || realtimeUnavailableReason()
-```
-
-Start is visible only when all of these are true:
-
-- no audio session is running
-
-Start is hidden when any of these are true:
-
-- `sessionRunning` is true
-
-Click behavior:
-
-1. Calls `start()`.
-2. Sets `manuallyStopped = false`.
-3. Marks the conversation active, which reveals the New conversation button.
-4. Sets `sessionRunning = true`, causing Start to hide and Stop to show.
-5. Sets status to `Requesting microphone`, or `Reconnecting` for reconnects.
-6. Requests a wake lock when available.
-7. Verifies WebRTC and `getUserMedia` support.
-8. Creates `RTCPeerConnection`.
-9. Creates the `oai-events` data channel.
-10. Requests microphone capture.
-11. Adds the local microphone audio track to the peer connection.
-12. Creates an SDP offer.
-13. Calls `/session`.
-14. Applies the SDP answer.
-
-Start error behavior:
-
-- If start fails, the click handler sets `sessionRunning = false`, shows `Start failed`, `Voice not supported here`, or `Microphone permission denied`, and logs the detailed failure.
-- If the error appears to be microphone permission denial, it logs a specific permission message and shows `Microphone permission denied`.
-- After `sessionRunning = false`, Start reappears unless Realtime voice is unsupported.
-
-### Stop Button
-
-Element: `#stopButton`
-
-Purpose: ends the GPT Live conversation.
-
-Visual:
-
-- Uses the power icon from `index.html`, with a red background.
-- 52px minimum width.
-
-Default state:
-
-- Hidden and disabled after page initialization.
-
-Visibility and disabled rules are controlled by `updateSessionButtons()`:
-
-```text
-stopButton.hidden = !sessionRunning
-stopButton.disabled = !sessionRunning
-```
-
-Stop is visible and enabled only while `sessionRunning` is true.
-
-Click behavior:
-
-1. Calls `stop()`.
-2. Sets `manuallyStopped = true`.
-3. Clears reconnect timers.
-4. Releases the wake lock.
-5. Sends `session.close` when the Live session is ready, then closes the data channel and peer connection after the server finishes or the closing timeout fires.
-6. Stops local microphone tracks.
-7. Clears active response IDs and tool/microphone gate counters.
-8. Clears handled Realtime function call IDs.
-9. Clears pending reconnect resume data.
-10. Sets `sessionRunning = false`.
-11. Sets status to `Idle`.
-
-Important distinction:
-
-- Stop ends audio transport only.
-- Stop does not clear the visible results panel.
-- Stop does not clear retained context.
-- New conversation is the control that clears the UI and retained context.
+The app menu contains `#stopButton`, labelled **End session**. It is hidden when `sessionRunning` is false and shown only while a Live session is connecting or active. Clicking it closes the menu and calls `stop()`. A healthy session sends `session.close` and waits for `session.closed`; a timeout closes a failed transport. End session keeps the visible results and retained context. **New conversation** clears both.
 
 ## Audio Output Toggle
 
@@ -331,7 +223,7 @@ Purpose: opens or closes microphone input during a GPT Live conversation. When n
 
 Visual:
 
-- Sits immediately to the right of the Start/Stop slot in its own 52px slot.
+- Sits beside the mouth in its own 52px slot.
 - Uses the same green button background and 52px icon-control style as the microphone session controls.
 - Shows `👂🏻` when the microphone is open.
 - Shows `👂🏻` with `❌` as a badge in the top-right corner when the microphone is closed, the ear staying centred either way (VOICE-AGENT-182).
@@ -342,7 +234,7 @@ State:
 - When no session is running, the control displays the closed state. A click starts a voice session and requests microphone access.
 - A typed question can start a session with the ear closed and no microphone permission request. The ear can then open it in that same conversation.
 - Closing the ear replaces the outbound microphone track with silence and releases the captured track. Opening it requests a fresh microphone track and replaces the silence track.
-- The app can still temporarily mute the microphone while tool output or assistant audio is pending; those automatic gates do not flip `userMicrophoneOpen`.
+- The microphone stays available during assistant speech so the caller can interrupt. A playing video temporarily mutes input without changing `userMicrophoneOpen`.
 
 Click behavior:
 
@@ -493,10 +385,9 @@ It does three things:
 - Shows `#submitQuestionButton` when there is something to send (`hasQuestionToSend()`: trimmed input non-empty **or** a photo attached) and hides it otherwise, including after paste and cut operations. `hasQuestionText()` stays narrower on purpose, because the mic label and `toggleMicrophone()` ask it a different question, "is there typed text to replace", which an attached photo does not change.
 - Calls `updateSessionButtons()` immediately and again on a zero-delay timer.
 
-Start-button interaction:
+Conversation start interaction:
 
-- Typing text does not hide or disable the Start button.
-- Start remains available while text is present so the user can open the microphone before submitting it.
+- Typing text leaves the ear and mouth controls available. Submitting the first typed question starts a Live session with the ear closed.
 
 Keyboard rules:
 
@@ -533,7 +424,7 @@ Live typed response behavior:
 - Returned assistant text is also shown through the subtitle overlay.
 - Status becomes `Text response` with live dot.
 - `textChatInFlight` is set back to false.
-- Start remains visible after `/text-chat` completes unless a Realtime session is running or Realtime voice is unsupported.
+- The Live connection stays available after an ordinary typed turn. The HTTP `/text-chat` path remains for photo handling.
 
 `/text-chat` response failure:
 
@@ -1466,7 +1357,7 @@ Default behavior:
 - `body.imageViewerOpen` disables page scrolling.
 - Pressing `Escape` closes fullscreen image viewing.
 - Pressing `Backspace` also closes it (VOICE-AGENT-138): with an image fullscreen, "back" means leaving the image, not stepping through the result history buried underneath it. `Shift+Backspace` behaves the same way here.
-- **The single-key shortcuts stay live while an image is fullscreen** (VOICE-AGENT-138). The viewer is `position: fixed; inset: 0; z-index: 1000` over an opaque backdrop, so it covers the whole `.controls` bar: the buttons are unreachable by pointer, and blocking the keys as well left no way at all to mute the mic or stop a running session, while the subtitles (`z-index: 1200`) kept showing the conversation going on. `M`, `T`, `L` and `N` therefore keep working, and the shortcut toast (`z-index: 1300`) renders above the viewer so the feedback is visible. `triggerControl()` needs no change: it only checks `hidden`/`disabled`, and the controls are covered, not hidden.
+- **The single-key shortcuts stay live while an image is fullscreen** (VOICE-AGENT-138). The viewer is `position: fixed; inset: 0; z-index: 1000` over an opaque backdrop, so it covers the whole `.controls` bar. `M`, `L` and `N` therefore keep working, and the shortcut toast (`z-index: 1300`) renders above the viewer so the feedback is visible. End session remains available in the app menu. `triggerControl()` checks `hidden` and `disabled` before acting.
 
 ### Pinch-to-zoom (VOICE-AGENT-055)
 
@@ -1576,8 +1467,8 @@ There is no rendered voice selector in the current `index.html`.
 
 Voice selection is currently server-side:
 
-- `AGENT_VOICE` controls the configured Realtime voice.
-- The server validates it against supported values before creating the Realtime session.
+- `AGENT_VOICE` controls the configured Live voice.
+- The server validates it against supported values before creating the Live session.
 - Changing voice requires changing configuration and starting a new session.
 
 If a visible voice selector is added later, this document should be updated with its state, validation, and session-lifecycle rules.
@@ -1588,7 +1479,6 @@ Single-key shortcuts (VOICE-AGENT-087) drive the main controls from a physical k
 
 | Key | Control | Action |
 | --- | --- | --- |
-| `T` | Start / Stop | Toggles the Realtime session. Presses Stop when a session is running, Start otherwise. |
 | `M` | Microphone toggle | In a session: close / open microphone input. Idle: starts a Live voice conversation. |
 | `L` | Look | Opens (or closes) the photo source menu. |
 | `N` | New conversation | Clears the UI and retained context (only while the New conversation button is visible). |
@@ -1611,7 +1501,7 @@ Guards (a keypress is ignored when any hold). Since VOICE-AGENT-138 the first th
 Visual affordances:
 
 - Each main button carries a small `<kbd class="keyHint">` badge in its bottom-right corner showing its key. **The badges are hidden by request** (`.keyHint { display: none }` in `styles.css`): the shortcuts are no longer advertised in the UI, but the keydown handlers are untouched so every shortcut still works. The `<kbd>` markup and its styling remain in place; flip `display` back to `inline-flex` to restore the reminders. (Badges are also `pointer-events: none` so they never block a click.)
-- Toggling the mic, opening Look, toggling the session, or starting a new conversation shows a floating status toast (`#shortcutToast`, `role="status"`, `aria-live="polite"`) pinned to the top-right corner. It auto-dismisses after ~1.5s, clears its text when hidden (so assistive tech does not re-read stale content), and respects `prefers-reduced-motion`. The top-right position clears the top-centre spoken-question overlay and the bottom-centre assistant subtitle overlay.
+- Toggling the mic, opening Look, or starting a new conversation shows a floating status toast (`#shortcutToast`, `role="status"`, `aria-live="polite"`) pinned to the top-right corner. It auto-dismisses after ~1.5s, clears its text when hidden, and respects `prefers-reduced-motion`.
 
 `showToast(label, icon)` in `app/static/app.js` is the reusable entry point; the shortcut handler and any future caller can surface a transient status the same way.
 
@@ -1622,7 +1512,7 @@ Visual affordances:
 - States: *loading* (title reads "Loading the episode…"), *not built* (title explains that `tools/build-cinema-assets.py` has to run; nothing else is shown), *ready* (first brick and first line on screen, button "▶ Play", clock `00:00 / MM:SS`), *playing* (button "❚❚ Pause", progress bar grows, bricks and lines change on their `start_ms`), *paused* (button "▶ Play", picture frozen), *ended* (button "↻ Replay", last brick stays).
 - Bricks: `title_card` (posters or cover with title, year, director, runtime), `quoted_frame` and `frame` (one frame with its caption, slow zoom), `split_frames` (two frames side by side, captions aligned at the bottom), `portraits` (a row of 2:3 portraits, name and caption under each, initials when there is no photo), `poster_wall` (a row of posters, title and year under each; one or two posters are drawn larger), `quote_card` (large quotation and attribution), `hold` (the previous brick stays). A new brick crossfades over the old one; under `prefers-reduced-motion` there is no crossfade and no zoom.
 - The line: the speaker label and the text of the current beat; teal left border and label for the candide, purple for the expert.
-- Keys (capture phase, so the app shortcuts T / M / L / N do nothing here): Space or K play/pause, ArrowLeft / ArrowRight seek five seconds, Home restarts. Seeking rebuilds the cue queue from the audio clock and repaints the beat under the playhead.
+- Keys (capture phase, so the app shortcuts M / L / N do nothing here): Space or K play/pause, ArrowLeft / ArrowRight seek five seconds, Home restarts. Seeking rebuilds the cue queue from the audio clock and repaints the beat under the playhead.
 - Logging: `cinema_loaded`, `cinema_play`, `cinema_pause`, `cinema_ended`, `cinema_load_failed`, `cinema_audio_error`, `cinema_play_blocked`.
 
 ## State Summary
@@ -1653,7 +1543,7 @@ Visual affordances:
 
 ## Implementation Notes For Future Changes
 
-- `updateSessionButtons()` is the single source of truth for Start/Stop visibility and disabled state, and it refreshes the microphone toggle.
+- `updateSessionButtons()` shows the menu's End session action only while connected and refreshes the microphone toggle.
 - When `sessionRunning` is false, `#microphoneToggleButton` starts a Live voice conversation. A typed question instead starts a Live conversation with the microphone closed.
 - The Look button has no state function: it is an action button, and the only Look state that exists is `lookAttachedImage` (rendered by `renderLookAttachment()`) and `lookMenuOpen`.
 - `releaseLookAttachment()` is the only place that revokes the attached photo's object URL; anything that drops the attachment must go through it.

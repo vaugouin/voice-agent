@@ -13,7 +13,7 @@ The app serves a phone-like UI on port `3000`. The browser creates an `RTCPeerCo
 - `oai-events` data channel for Live events and delegated Responses function calls.
 - Function tools named `query_text2sql` plus dedicated entity detail tools.
 - Text2sql result cards with infinite-scroll pagination and click-through entity detail pages.
-- Compact result-display mode that hides the app title and agent status while search results or entity pages are visible, leaving a one-row control header above the results panel.
+- Compact result-display mode that hides the app title and agent status while search results or entity pages are visible, leaving the conversation controls above the results panel.
 - Edge-to-edge iOS landscape layout for short viewports, including `viewport-fit=cover`, so the result UI uses the full available screen height without an outer app margin.
 - Text question input in the conversation dock for mixed voice/text turns. `Enter` submits and `Shift+Enter` inserts a new line.
 - Picture questions through the Look button: take a photo, choose one from the library, or drag one from the desktop onto the page. The photo is resized in the browser and deposited on the text2SQL API, where a vision model reads it and names what it points at with the clues that support it; the answer comes from the catalogue, never from a guess.
@@ -23,7 +23,7 @@ The app serves a phone-like UI on port `3000`. The browser creates an `RTCPeerCo
 - Back and Forward buttons beside the text input for navigating previously displayed result and detail pages.
 - PNG app icon configured for browser tabs, web app metadata, and iPhone Add to Home Screen.
 - Server-side Live voice selection through `AGENT_VOICE`.
-- Burger menu with Settings and About screens, subtitle URL override controls, reserved language/voice slots, and full About credits/attribution (publisher, data sources, powered-by row, OpenAI GPT Live, the vision model that reads a photo, and TMDb/IMDb/Wikipedia/Wikidata legal notices).
+- Burger menu with a conditional **End session** action, Settings and About screens, subtitle URL override controls, reserved language/voice slots, and full About credits/attribution (publisher, data sources, powered-by row, OpenAI GPT Live, the vision model that reads a photo, and TMDb/IMDb/Wikipedia/Wikidata legal notices).
 - Cold-load splash screen with a localized hook line, the `You talkin' to me?` title, skip support, and a handoff into the launch showcase.
 - Rolling retained context in `localStorage` so reconnects can continue with prior user requests and tool results during the current page lifetime.
 - Connection monitoring and reconnect handling for dropped WebRTC sessions.
@@ -142,7 +142,7 @@ http://127.0.0.1:3000/
 
 For microphone testing, Chrome or Edge on localhost is usually the most reliable local browser path.
 
-Apple Watch browsers do not expose the same browser microphone/WebRTC capture path required by the voice Start button. On watchOS, use typed questions in the text box, or use voice from iPhone Safari.
+Apple Watch browsers do not expose the WebRTC path required by a Live conversation. Use iPhone Safari or another supported browser.
 
 ## GPT Live Session Flow
 
@@ -523,7 +523,7 @@ A scripted two-voice episode about the database, played by the app instead of a 
 
 When a text2sql result arrives, the app renders result cards in the UI in addition to the spoken answer.
 
-When the results panel contains a search result page or an entity detail page, the app switches to a compact display mode: the `You talkin' to me?` title and the status row are hidden, leaving only the Start/Stop, Back, Forward, text input with its conditional submit button, and New Conversation controls above the result content. Clearing the conversation restores the full header.
+When the results panel contains a search result page or an entity detail page, the app switches to a compact display mode: the `You talkin' to me?` title and the status row are hidden, leaving the menu, mouth, ear, Look, Back, Forward, text input with its conditional submit button, and New Conversation controls above the result content. Clearing the conversation restores the full header.
 
 On short landscape viewports, including iOS Safari on iPhone 15 Pro Max, the app shell removes the outer page padding and square-corners the main panel so result/detail pages fill the available browser viewport from the top edge.
 
@@ -608,7 +608,7 @@ Current implementation note: `loadRetainedContext()` exists, and context is save
 
 ## Text Input
 
-The conversation dock puts a power button, mouth, ear, Look button, and question composer together. The power button starts or ends a GPT Live session. The mouth independently mutes or plays the model's WebRTC audio; the ear independently closes or opens microphone input. Both controls keep their preferences while the session runs. `Enter` or the submit arrow sends a question, and `Shift+Enter` inserts a line break.
+The conversation dock puts the mouth, ear, Look button, and question composer together. A typed question starts a GPT Live session with the ear closed; clicking the ear while idle starts one with microphone input open. The mouth independently mutes or plays the model's WebRTC audio. **End session** is in the app menu while connected. `Enter` or the submit arrow sends a question, and `Shift+Enter` inserts a line break.
 
 A typed first turn starts a Live session with the microphone closed and without asking for microphone permission. The question is queued until `session.started`, then passed to the Responses backend in that same session. Opening the ear later asks for microphone access and replaces the silent track with the microphone track. Typed and spoken follow-ups share the Live session and the same result panel. Typed answers and turns with the mouth off remain readable even when the optional spoken subtitle lane is disabled.
 
@@ -667,12 +667,12 @@ The question box grows vertically as lines are added, up to a capped height wher
 
 ## Switching Between Speech And Text
 
-The ear and mouth work independently of the question box. A session can listen and speak, listen while playback is muted, accept typed questions while the microphone is closed, or keep playback off for a quiet typed conversation. Switching either control does not reset the conversation or the visible result. A typed first question opens Live with microphone capture closed; the next typed or spoken turn uses the same session.
+The ear and mouth work independently of the question box. Clicking the ear while idle starts a voice conversation. A typed first question opens Live with microphone capture closed and no microphone permission prompt. The mouth turns assistant playback on or off. A session can listen and speak, listen while playback is muted, accept typed questions while the microphone is closed, or keep playback off for a quiet typed conversation. Switching either control does not reset the conversation or the visible result; the next typed or spoken turn uses the same session.
 
 A photo still goes to the existing vision upload and HTTP search path; the Live model must never see the image. When the HTTP path reads a photo during a Live session, the browser carries its verified text/result into the Live context for follow-up turns. The picture bytes never cross the WebRTC data channel.
 ## Connection Resilience
 
-The browser watches WebRTC connection, ICE, and data-channel state. A transient `disconnected` state gets a grace period before reconnect; a failed connection or closed data channel schedules a new Live session, up to five attempts. A reconnect seeds compact retained context and can resume the interrupted question. Stop ends the session while keeping results and retained context; New conversation clears them. The browser sends `session.close` and waits for `session.closed` before releasing a healthy connection, with a timeout for a broken one.
+The browser watches WebRTC connection, ICE, and data-channel state. A transient `disconnected` state gets a grace period before reconnect; a failed connection or closed data channel schedules a new Live session, up to five attempts. A reconnect seeds compact retained context and can resume the interrupted question. **End session** appears in the app menu while Live is running. It closes the session while keeping results and retained context; **New conversation** clears them. The browser sends `session.close` and waits for `session.closed` before releasing a healthy connection, with a timeout for a broken one.
 
 GPT Live does not accept the Realtime no-op `session.update` used as the former keepalive, so the app does not send it. The microphone remains open while the assistant speaks, enabling full-duplex interruption. A closed ear sends a silent audio track and does not transmit microphone capture.
 ## Diagnostics
@@ -731,7 +731,7 @@ then HTTPS is not the problem. Safari is hiding WebRTC and microphone APIs in th
 
 A second container of the same image, `voice-agent-demo`, serves the public demo on `/voice-demo/`. With `BYOK_REQUIRED=1` in its env file and no `OPENAI_API_KEY`:
 
-- The page shows the launch showcase (free: `/tool/samples` calls no model). Talk, a typed or showcase question, Look and dictation open the **key dialog** first; the action runs once a key is accepted.
+- The page shows the launch showcase (free: `/tool/samples` calls no model). Opening the ear, submitting a typed or showcase question, and using Look open the **key dialog** first; the action runs once a key is accepted.
 - The dialog sends the key once to `POST /openai-key` (JSON `{"key", "remember"}`). The server checks it with one free `GET https://api.openai.com/v1/models`, reports a refused key or the models of this app the account cannot use (`OPENAI_LIVE_MODEL`, `OPENAI_TEXT_MODEL`), and only then stores it in an **HttpOnly** cookie `t2sopenaikey` (`Secure` except on `localhost`, `SameSite=Lax`): a session cookie, or 30 days with "Remember on this device". "Forget my key" (dialog, or the menu entry *OpenAI key*) calls `POST /openai-key/forget`. Both refuse a request from another site (`Sec-Fetch-Site`, `Origin`) with 403.
 - **The page never holds the key** (since 1.19.0). No script can read an HttpOnly cookie, so a script-injection flaw on the host could at most make requests that spend the key, never read it. The page only knows whether a key is there: `meta[name="openai-key-present"]`, filled by `/`, and `GET /openai-key` (`{"present": true|false}`). The browser never needs the key itself: the voice goes browser to OpenAI over WebRTC, but this server opens the session (`/session`) and makes every other OpenAI call. Up to 1.18.x the key sat in `sessionStorage` or `localStorage` and travelled in an `X-OpenAI-Key` header; the page now hands such a stored key to `POST /openai-key` once and erases it, and the server no longer reads that header from the browser.
 - **Cookie path.** `OPENAI_KEY_COOKIE_PATH` when set, else the public prefix from `X-Forwarded-Prefix` (`/voice-demo/` behind the shared host's proxy), else `/`. On a host given over to the demo, with t2s-front's demo pages under `/en/` and `/fr/` and `T2S_BYOK_COOKIE_PATH=/` on its side, the two apps read and write the same cookie: the visitor types the key once for both and forgets it once.
@@ -968,17 +968,17 @@ Local smoke test:
 
 1. Start the app on port `3000`.
 2. Open `http://127.0.0.1:3000/`.
-3. Click `Start`.
+3. Click the ear to start a voice conversation and allow microphone access.
 4. Ask by voice: `List movies directed by Francois Truffaut`.
 5. Type a second question in the question box and press `Enter`.
 6. Confirm spoken answers and result cards.
 7. Type a multiline question with `Shift+Enter`, then press `Enter` to submit.
-8. End the session, close the ear, type a question, and confirm that a Live session starts without a microphone permission prompt. Open the ear, allow microphone access, and ask a spoken follow-up in the same conversation. Turn the mouth off and confirm that audio playback stops while text subtitles remain available.
+8. Open the app menu and choose **End session**. Confirm the results stay visible. Type a question and confirm that Live starts with the ear closed and no microphone permission prompt. Open the ear and ask a spoken follow-up in the same conversation. Turn the mouth off and confirm that playback stops while text subtitles remain available.
 9. Click the eye button, choose a source, pick a poster, and press `Attach this photo`. The thumbnail should appear as a chip under the control row, the cursor should land in the question box, and **nothing should be searched**: no result grid, no answer. Then press `Enter` on the empty box, and the entry for that title should open.
 10. Type a follow-up about the same photo (`who wrote the music for this?`) and confirm it is answered without a second reading of the image.
 11. Attach another poster and remove it with the `✕` before submitting. Nothing should go out, and the screen should not move.
 12. Drag a `.jpg` from Windows Explorer onto the page. A veil should appear once while the picture is over the window, without flickering as it crosses the cards, and dropping it should open the same confirmation overlay as the library picker. Drop several files at once, and drop a `.txt`: the first should attach one picture and name it, the second should give a sentence in the subtitle lane. Neither should navigate away from the page.
-13. Picture during a spoken session (do this one on a phone, it is the case that matters): click `Start`, wait for `Connected`, then attach a photo with the eye button and **say your question out loud**. The answer should be **spoken**, the session should stay up, and the microphone should still answer a spoken question straight afterwards, with no reload and no second click. Then ask that follow-up out loud rather than typing it.
+13. Picture during a spoken session (do this one on a phone, it is the case that matters): open the ear, wait for `Connected`, then attach a photo with the eye button and **say your question out loud**. The answer should be **spoken**, the session should stay up, and the microphone should still answer a spoken question straight afterwards, with no reload and no second click. Then ask that follow-up out loud rather than typing it.
 14. Same again, refusing the camera permission or cancelling the picker: nothing should happen to the session.
 15. Waiting screen (VOICE-AGENT-186): after `New conversation`, type a question and press `Enter`. Until the answer arrives the panel shows the question in large type with `Searching…` under it, then the result replaces it. Attach a photo and press `Enter`: the photo itself fills the panel with `Reading the photo…`. Click the chip's thumbnail while it is being read: the full-size view opened that way must still be on screen when the result arrives underneath.
 

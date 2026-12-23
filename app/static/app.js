@@ -1,4 +1,3 @@
-const startButton = document.querySelector("#startButton");
 const stopButton = document.querySelector("#stopButton");
 const microphoneToggleButton = document.querySelector("#microphoneToggleButton");
 const speakerToggleButton = document.querySelector("#speakerToggleButton");
@@ -3001,13 +3000,8 @@ function dictationUnavailableReason() {
 }
 
 function updateSessionButtons() {
-  const unavailableReason = realtimeUnavailableReason();
-  startButton.hidden = sessionRunning;
   stopButton.hidden = !sessionRunning;
-  startButton.disabled = sessionRunning || Boolean(unavailableReason);
-  startButton.title = unavailableReason || "Start conversation";
-  startButton.setAttribute("aria-label", unavailableReason || "Start conversation");
-  stopButton.disabled = !sessionRunning;
+  stopButton.disabled = !sessionRunning || manuallyStopped;
   updateMicrophoneToggle();
 }
 
@@ -3017,26 +3011,12 @@ function setSessionRunning(running) {
 }
 
 function updateMicrophoneToggle() {
-  const microphoneOpen = sessionRunning ? userMicrophoneOpen : dictationActive;
-  const unavailableReason = sessionRunning ? "" : dictationUnavailableReason();
-  let disabled = false;
-  let label = microphoneOpen ? "Mic Off" : "Mic On";
-  if (sessionRunning) {
-    disabled = !liveAudioSender;
-  } else if (dictationActive) {
-    label = "Stop dictation";
-  } else if (dictationTranscribing || textChatInFlight) {
-    // Stay enabled: a click supersedes the in-flight answer and starts a new question.
-    label = "Ask again";
-  } else if (hasQuestionText()) {
-    // Stay enabled: a click clears the typed text and dictates instead.
-    label = "Dictate question";
-  } else if (unavailableReason) {
-    label = unavailableReason;
-    disabled = true;
-  } else {
-    label = "Dictate question";
-  }
+  const microphoneOpen = sessionRunning && userMicrophoneOpen;
+  const unavailableReason = sessionRunning ? "" : realtimeUnavailableReason();
+  const disabled = sessionRunning ? !liveAudioSender || manuallyStopped : Boolean(unavailableReason);
+  const label = unavailableReason || (sessionRunning
+    ? microphoneOpen ? "Turn microphone off" : "Turn microphone on"
+    : "Start voice conversation");
   microphoneToggleButton.classList.toggle("isClosed", !microphoneOpen);
   microphoneToggleButton.disabled = disabled;
   microphoneToggleButton.setAttribute("aria-pressed", String(microphoneOpen));
@@ -15572,7 +15552,8 @@ async function toggleMicrophone() {
   if (!sessionRunning) {
     userMicrophoneOpen = true;
     start().catch((error) => {
-      setStatus("Voice start failed", "error");
+      const permissionDenied = error.name === "NotAllowedError" || error.name === "SecurityError";
+      setStatus(permissionDenied ? "Microphone permission denied" : "Voice start failed", "error");
       clientLog("live_voice_start_error", { message: error.message }, "error");
       cleanupConnection();
       setSessionRunning(false);
@@ -20018,37 +19999,11 @@ migrateStoredOpenAIKey();  // 1.19.0: a key left in browser storage moves into t
 setupTaskSpeedSettings();
 setupTaskModelSettings();
 
-startButton.addEventListener("click", () => {
-  start().catch((error) => {
-    pendingRealtimeTextTurns = [];
-    cleanupConnection();
-    setSessionRunning(false);
-    const permissionDenied =
-      error.name === "NotAllowedError" ||
-      error.name === "SecurityError" ||
-      error.message.toLowerCase().includes("permission denied");
-
-    if (permissionDenied) {
-      setStatus("Microphone permission denied", "error");
-      clientLog("microphone_permission_denied", { name: error.name, message: error.message }, "error");
-      log(
-        "microphone permission denied",
-        "Allow microphone access for this site, or open http://127.0.0.1:3000 in Chrome/Edge and allow the microphone prompt."
-      );
-      return;
-    }
-
-    const unsupported =
-      error.message.toLowerCase().includes("not supported") ||
-      error.message.toLowerCase().includes("not available") ||
-      error.message.toLowerCase().includes("unavailable");
-    setStatus(unsupported ? "Voice not supported here" : "Start failed", "error");
-    clientLog("start_error", { name: error.name, message: error.message }, "error");
-    log("start error", error.message);
-  });
+stopButton.addEventListener("click", () => {
+  closeAppMenu();
+  stop();
+  updateSessionButtons();
 });
-
-stopButton.addEventListener("click", stop);
 microphoneToggleButton.addEventListener("click", toggleMicrophone);
 speakerToggleButton?.addEventListener("click", () => {
   speakerOutputEnabled = !speakerOutputEnabled;
@@ -20329,27 +20284,16 @@ window.addEventListener("keydown", (event) => {
   }
 
   switch (event.key.toLowerCase()) {
-    case "t": {
-      // Start / Stop the Realtime session (only one of the pair is ever actionable).
-      const wasRunning = sessionRunning;
-      if (triggerControl(wasRunning ? stopButton : startButton)) {
-        event.preventDefault();
-        showToast(wasRunning ? "Session stopped" : "Starting session", wasRunning ? "⏹️" : "🎙️");
-      }
-      break;
-    }
     case "m": {
-      // In a session: mute / unmute (aria-pressed reflects the new state synchronously).
-      // Idle: the same control drives dictation (async), so label by intent instead.
+      // The ear opens voice when idle and toggles microphone input during a session.
       const wasRunning = sessionRunning;
-      const wasDictating = dictationActive;
       if (triggerControl(microphoneToggleButton)) {
         event.preventDefault();
         if (wasRunning) {
           const open = microphoneToggleButton.getAttribute("aria-pressed") === "true";
           showToast(open ? "Mic on" : "Mic off", open ? "🎙️" : "🔇");
         } else {
-          showToast(wasDictating ? "Dictation sent" : "Listening…", wasDictating ? "✅" : "🎙️");
+          showToast("Starting voice", "🎙️");
         }
       }
       break;
