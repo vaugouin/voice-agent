@@ -13765,6 +13765,23 @@ function showSubtitleText(text) {
   showNextSubtitle();
 }
 
+function showLiveSubtitleText(text) {
+  if (!subtitleOverlay) return;
+  // Live sends append-only fragments while it is speaking. Requeueing the full
+  // accumulated transcript on every fragment restarts at the first caption.
+  const chunks = splitSubtitleText(sanitizeAssistantFeedbackText(text));
+  const latest = chunks[chunks.length - 1];
+  if (!latest) return;
+  if (subtitleTimer) clearTimeout(subtitleTimer);
+  subtitleQueue = [];
+  subtitleOverlay.textContent = latest;
+  subtitleOverlay.hidden = false;
+  const spokenCardIndex = spokenCardIndexFromText(latest);
+  if (spokenCardIndex) applyFallbackSpokenCard(spokenCardIndex);
+  const duration = Math.max(3500, Math.min(12000, latest.length * 65));
+  subtitleTimer = window.setTimeout(showNextSubtitle, duration);
+}
+
 function showUserSubtitleText(text) {
   if (!userTranscriptSubtitlesEnabled() || !userSubtitleOverlay) {
     return;
@@ -18797,7 +18814,7 @@ async function handleServerEvent(event) {
     liveOutputTranscriptFragments += 1;
     if (Number.isFinite(event.end_ms)) liveOutputTranscriptEndMs = event.end_ms;
     if (liveTypedTurnPending || !speakerOutputEnabled || spokenSubtitlesEnabled()) {
-      showSubtitleText(liveOutputTranscript);
+      showLiveSubtitleText(liveOutputTranscript);
     }
     syncSpokenCardHighlightFromTranscriptDelta(delta);
     showPersonaBadge();

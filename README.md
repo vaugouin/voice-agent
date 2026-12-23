@@ -153,7 +153,7 @@ Apple Watch browsers do not expose the WebRTC path required by a Live conversati
 5. Typed messages enter the same backend with a user `response.item.create`, followed by `response.create`. The mouth button can silence playback without ending this conversation. The ear button separately controls microphone capture.
 6. Ending a conversation sends `session.close`; the client waits for `session.closed` before releasing the connection, with a timeout if the transport fails.
 
-Live transcript deltas carry media-time `start_ms` and `end_ms`. The browser groups fragments into a user or assistant turn when the next fragment begins more than 2.5 seconds after the previous fragment's media end; a 2.8-second quiet timer flushes the last turn. Each grouped `user_transcript` or `assistant_transcript` log records the transcript, media-time bounds, fragment count, and `source: "live"`. Closing or cleaning up a session flushes any buffered transcript. Captions still update as deltas arrive.
+Live transcript deltas carry media-time `start_ms` and `end_ms`. The browser groups fragments into a user or assistant turn when the next fragment begins more than 2.5 seconds after the previous fragment's media end; a 2.8-second quiet timer flushes the last turn. Each grouped `user_transcript` or `assistant_transcript` log records the transcript, media-time bounds, fragment count, and `source: "live"`. Closing or cleaning up a session flushes any buffered transcript. Captions update as deltas arrive, advancing to the latest chunk of a long spoken answer.
 
 ## Agent Harness
 

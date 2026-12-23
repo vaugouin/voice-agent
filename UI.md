@@ -1053,7 +1053,7 @@ Default state:
 Input:
 
 - `showSubtitleText(text)` removes explicit backend/database ID mentions, then normalizes and splits text into chunks.
-- `session.output_transcript.delta` appends text to `liveOutputTranscript`. When `liveTypedTurnPending`, audio output is off, or assistant subtitles are enabled, each update calls `showSubtitleText(liveOutputTranscript)` directly. A gap of more than 2.5 seconds between consecutive media-time fragments flushes the previous assistant turn; 2.8 seconds without another delta flushes the last one to retained context and `assistant_transcript`.
+- `session.output_transcript.delta` appends text to `liveOutputTranscript`. When `liveTypedTurnPending`, audio output is off, or assistant subtitles are enabled, each update shows the latest caption chunk without restarting the completed chunks. A gap of more than 2.5 seconds between consecutive media-time fragments flushes the previous assistant turn; 2.8 seconds without another delta flushes the last one to retained context and `assistant_transcript`.
 - A completed backend text response can also call `showSubtitleText(answer)` for a typed turn or when audio output is off.
 - The cleanup targets phrases such as IMDb IDs, Wikidata IDs, TMDb IDs, TVDB IDs, `ID_*` fields, and entity/database ID labels. Entity cards and detail links carry those identifiers internally, so subtitles use names and titles, with visible years/subtitles when duplicate titles need disambiguation.
 - Inline numbered items such as `4. The Barefoot Contessa (1954)` are promoted to structural subtitle blocks before chunking.
