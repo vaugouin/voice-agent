@@ -257,16 +257,10 @@
         <div class="menuSpeed" id="costSetting">
           <span>
             <strong>What a question costs</strong>
-            <span>Everything is billed to the OpenAI key in use (in the demo, yours). OpenAI prices and measures of December 23, 2026:</span>
+            <span>Estimates for the models and speeds chosen below, at the providers' list prices, once their prompt caches are warm: the first question of a session costs more. Each step is billed to the key of its provider (in the demo, yours) and averaged over all questions, since some steps do not always run.</span>
           </span>
-          <ul class="settingsCostList">
-            <li><b>Voice</b>, GPT Live: $0.05 per minute of active conversation, $0.02 per minute on standby. A spoken question and its answer take about a minute.</li>
-            <li><b>The agent behind the voice</b>, GPT-6 Sol: $0.01 to $0.07 per question, most of it read from OpenAI's cache.</li>
-            <li><b>The database search</b>: about $0.02 for a new question (entity extraction, text-to-SQL and their checks), nothing when the same question was already answered (shared cache).</li>
-            <li><b>Typical total</b>: about $0.08 to $0.15 per question.</li>
-            <li><b>Speed</b>: Fast doubles the price of the search step it applies to; Ultrafast triples it until February 28, 2027, then six times.</li>
-            <li><b>Exact card pointing</b>: about half a cent per card marked, and a second or two.</li>
-          </ul>
+          <!-- Filled by renderCostSetting() in app.js from /tool/models. -->
+          <ul class="settingsCostList" id="costList"></ul>
         </div>
         <!-- Speed per task (2026-11-15): one radio group per API task, built by
              setupTaskSpeedSettings() in app.js and kept in the t2s_task_speed cookie. -->

@@ -215,6 +215,13 @@ _MODEL_PROVIDER_PREFIXES = (
 )
 _MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 MODEL_CATALOGUE_TTL_SECONDS = 300
+# What the two models outside the API catalogue cost, for "What a question costs" in Settings.
+# Voice: OpenAI's price per minute (read 2026-12-23), active then standby. Agent: median and
+# 10th to 90th percentile of the delegated Responses usage of 83 questions logged on 2026-12-23
+# with card pointing off, at gpt-6-sol's list price. A model absent from these tables is shown
+# without a figure: a guessed price would look like a measured one.
+VOICE_USD_PER_MINUTE = {"gpt-live-1.2": {"active": 0.05, "standby": 0.02}}
+AGENT_USD_PER_QUESTION = {"gpt-6-sol": {"typical": 0.023, "low": 0.008, "high": 0.035}}
 # An unreachable API is asked again sooner than a 404, which only a redeploy changes.
 MODEL_CATALOGUE_ERROR_TTL_SECONDS = 60
 _model_catalogue_cache: dict[str, Any] = {"url": "", "until": 0.0, "catalogue": None}
@@ -265,7 +272,16 @@ def normalize_model_catalogue(body: Any) -> dict[str, dict] | None:
             if isinstance(default, str) and default in names:
                 defaults[provider] = default
         if models:
-            tasks[task] = {"field": field, "models": models, "defaults": defaults}
+            # The API's own estimate, in dollars per question (per photo for vision). Absent on
+            # an older API, null for a model without a known price: both leave the name out.
+            raw_costs = entry.get("estimated_usd") if isinstance(entry.get("estimated_usd"), dict) else {}
+            listed = {name for names in models.values() for name in names}
+            costs = {
+                name: float(cost) for name, cost in raw_costs.items()
+                if name in listed and isinstance(cost, (int, float)) and not isinstance(cost, bool)
+                and 0 <= cost < 100
+            }
+            tasks[task] = {"field": field, "models": models, "defaults": defaults, "costs": costs}
     return tasks or None
 
 
@@ -275,7 +291,9 @@ def filter_catalogue(catalogue: dict[str, dict] | None, providers: set[str] | fr
     for task, entry in (catalogue or {}).items():
         models = {p: list(names) for p, names in entry["models"].items() if p in providers}
         defaults = {p: name for p, name in entry["defaults"].items() if p in models}
-        filtered[task] = {"field": entry["field"], "models": models, "defaults": defaults}
+        offered = {name for names in models.values() for name in names}
+        costs = {name: cost for name, cost in entry.get("costs", {}).items() if name in offered}
+        filtered[task] = {"field": entry["field"], "models": models, "defaults": defaults, "costs": costs}
     return filtered
 
 
@@ -3952,8 +3970,12 @@ async def get_task_models() -> JSONResponse:
     """
     catalogue = await model_catalogue()
     providers = set(request_provider_keys())
+    voice_model = os.getenv("OPENAI_LIVE_MODEL", DEFAULT_LIVE_MODEL).strip() or DEFAULT_LIVE_MODEL
+    agent_model = os.getenv("OPENAI_TEXT_MODEL", "gpt-6-sol").strip() or "gpt-6-sol"
     body: dict[str, Any] = {
         "available": catalogue is not None,
+        "voice": {"model": voice_model, "usd_per_minute": VOICE_USD_PER_MINUTE.get(voice_model)},
+        "agent": {"model": agent_model, "usd_per_question": AGENT_USD_PER_QUESTION.get(agent_model)},
         "providers": {p: p in providers for p in MODEL_PROVIDERS},
         "key_pages": PROVIDER_KEY_PAGES,
         "byok": BYOK_REQUIRED,
@@ -3969,6 +3991,7 @@ async def get_task_models() -> JSONResponse:
             body["tasks"][task] = {
                 "models": entry["models"],
                 "defaults": entry["defaults"],
+                "costs": entry["costs"],
                 "choice": resolved[task]["model"],
                 "stored": resolved[task]["stored"],
                 "stored_provider": provider_of(resolved[task]["stored"]),

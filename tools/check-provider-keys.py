@@ -91,6 +91,17 @@ def pure_helpers(va) -> None:
     check(odd["text2sql"]["defaults"] == {}, "a default absent from its list is dropped")
     check(va.normalize_model_catalogue({"detail": "Not Found"}) is None, "a body without tasks gives no catalogue")
 
+    priced = va.normalize_model_catalogue({"tasks": {"text2sql": {
+        "field": "llm_model_text2sql",
+        "models": {"openai": ["gpt-6-sol", "gpt-6-luna"], "google": ["gemini-3.8-flash"]},
+        "estimated_usd": {"gpt-6-sol": 0.015, "gpt-6-luna": None, "gemini-3.8-flash": 0.01, "gpt-9": 1, "x": "2"},
+    }}})
+    check(priced["text2sql"]["costs"] == {"gpt-6-sol": 0.015, "gemini-3.8-flash": 0.01},
+          "costs: listed models with a numeric estimate only")
+    check(va.filter_catalogue(priced, {"openai"})["text2sql"]["costs"] == {"gpt-6-sol": 0.015},
+          "costs: cut to the providers with a key")
+    check(catalogue["text2sql"]["costs"] == {}, "costs: empty on an API without estimates")
+
     only_google = va.filter_catalogue(catalogue, {"google"})
     check(list(only_google["text2sql"]["models"]) == ["google"], "filter keeps only the providers with a key")
     only_anthropic = va.filter_catalogue(catalogue, {"anthropic"})

@@ -697,6 +697,7 @@ function setupTaskSpeedSettings() {
         }
         writeTaskSpeeds(next);
         clientLog("task_speed_changed", { task, speed });
+        setupTaskModelSettings();  // the costs shown depend on the speed
       });
       const text = document.createElement("span");
       text.textContent = speedLabel;
@@ -729,7 +730,7 @@ const MODEL_NAME_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 function taskModelTexts() {
   return {
     title: "Model per task",
-    hint: "Model of each search step, among the providers whose key is present. The voice stays on OpenAI. Saved on this device.",
+    hint: "Model of each search step, among the providers whose key is present, with its estimated cost per question (per photo for picture recognition) at the speed chosen above. The voice stays on OpenAI. Saved on this device.",
     tasks: {
       entity_extraction: "Entity extraction",
       text2sql: "Text-to-SQL",
@@ -793,6 +794,107 @@ function keyPageLink(provider, href) {
   return link;
 }
 
+// --- What a question costs (2026-12-23) -----------------------------------------------------
+// Computed from the models in use, never typed in: /tool/models carries the API's estimate for
+// each model of each search step, plus the price of the voice and the measured cost of the
+// agent. Only the speed factor is applied here, with the rules the API follows: Ultrafast exists
+// on the models below and falls back to Fast on the other GPT models; a Google or Anthropic
+// model ignores the speed, and so do the embeddings.
+const ULTRAFAST_MODELS = new Set(["gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"]);
+const FAST_COST_FACTOR = 2;
+// OpenAI's launch price for Ultrafast is 3 times the normal rate through February 28, 2027,
+// then 6 times.
+const ULTRAFAST_COST_FACTOR = Date.now() < Date.UTC(2027, 2, 1) ? 3 : 6;
+
+function taskSpeedCostFactor(task, model, speeds) {
+  const speed = speeds[task];
+  if (!speed || !TASK_SPEED_TASKS.some(([key]) => key === task) || !/^gpt-[56]/.test(model || "")) {
+    return 1;
+  }
+  return speed === "ultrafast" && ULTRAFAST_MODELS.has(model) ? ULTRAFAST_COST_FACTOR : FAST_COST_FACTOR;
+}
+
+// Dollars per question of one task on one model at the chosen speed; null when unknown.
+function taskCostUsd(task, entry, model, speeds) {
+  const cost = entry?.costs?.[model];
+  return typeof cost === "number" ? cost * taskSpeedCostFactor(task, model, speeds) : null;
+}
+
+// Two significant digits, without a useless last zero: $0.05, $0.023, $0.0049.
+function formatUsd(usd) {
+  if (usd < 0.0001) {
+    return "under $0.0001";
+  }
+  const rounded = Number(usd.toPrecision(2));
+  const decimals = (String(rounded).split(".")[1] || "").length;
+  return "$" + rounded.toFixed(Math.max(2, decimals));
+}
+
+function renderCostSetting(catalogue) {
+  const list = document.querySelector("#costList");
+  if (!list) {
+    return;
+  }
+  list.replaceChildren();
+  const addLine = (parent, label, text) => {
+    const item = document.createElement("li");
+    const strong = document.createElement("b");
+    strong.textContent = label;
+    item.append(strong, text);
+    parent.append(item);
+    return item;
+  };
+  if (!catalogue) {
+    addLine(list, "Costs", " are unavailable right now.");
+    return;
+  }
+  const names = taskModelTexts().tasks;
+  const speeds = readTaskSpeeds();
+  const voice = catalogue.voice?.usd_per_minute;
+  const agent = catalogue.agent?.usd_per_question;
+  addLine(list, "Voice", voice
+    ? `, ${catalogue.voice.model}: ${formatUsd(voice.active)} per minute of conversation, ${formatUsd(voice.standby)} per minute on standby. A spoken question and its answer take about a minute.`
+    : `, ${catalogue.voice?.model || "unknown model"}: no price known.`);
+  addLine(list, "The agent behind the voice", agent
+    ? `, ${catalogue.agent.model}: about ${formatUsd(agent.typical)} per question, usually ${formatUsd(agent.low)} to ${formatUsd(agent.high)}.`
+    : `, ${catalogue.agent?.model || "unknown model"}: not measured.`);
+
+  let searchTotal = 0;
+  let known = 0;
+  const unknown = [];
+  const steps = document.createElement("ul");
+  steps.className = "settingsCostList";
+  TASK_MODEL_TASKS.filter((task) => task !== "vision" && catalogue.tasks?.[task]?.choice).forEach((task) => {
+    const entry = catalogue.tasks[task];
+    const cost = taskCostUsd(task, entry, entry.choice, speeds);
+    if (cost === null) {
+      unknown.push(names[task]);
+    } else {
+      searchTotal += cost;
+      known += 1;
+    }
+    // Speed is named only where it changes the price, with the tier really served.
+    const factor = taskSpeedCostFactor(task, entry.choice, speeds);
+    const speed = factor === 1 ? "" : factor === FAST_COST_FACTOR ? " (Fast)" : " (Ultrafast)";
+    addLine(steps, names[task], `, ${entry.choice}${speed}: ${cost === null ? "no price known" : formatUsd(cost)}`);
+  });
+  if (known) {
+    const missing = unknown.length ? ` (without ${unknown.join(", ")})` : "";
+    addLine(list, "The database search", `: about ${formatUsd(searchTotal)} for a new question${missing}, nothing when the same question was already answered (shared cache).`).append(steps);
+  } else {
+    addLine(list, "The database search", ": no estimate on this API instance.");
+  }
+
+  if (voice && agent && known && !unknown.length) {
+    addLine(list, "Total", `: about ${formatUsd(voice.active + agent.typical + searchTotal)} for a new spoken question of one minute with one search, ${formatUsd(agent.typical + searchTotal)} without the voice minute.`);
+  }
+  const vision = catalogue.tasks?.vision;
+  const photo = vision?.choice ? taskCostUsd("vision", vision, vision.choice, speeds) : null;
+  if (photo !== null) {
+    addLine(list, "A photo", `, ${vision.choice}: ${formatUsd(photo)} more, to recognize it.`);
+  }
+}
+
 let taskModelSettingsSerial = 0;
 
 async function setupTaskModelSettings() {
@@ -822,6 +924,7 @@ async function setupTaskModelSettings() {
   if (serial !== taskModelSettingsSerial) {
     return;  // a later refresh (key saved, choice changed) has already drawn the picker
   }
+  renderCostSetting(catalogue);
   picker.replaceChildren();
   if (!catalogue || !catalogue.available) {
     picker.append(taskModelNote(t.unavailable));
@@ -829,6 +932,7 @@ async function setupTaskModelSettings() {
   }
   const tasks = catalogue.tasks || {};
   const keyPages = catalogue.key_pages || {};
+  const speeds = readTaskSpeeds();
   TASK_MODEL_TASKS.forEach((task) => {
     const entry = tasks[task];
     if (!entry) {
@@ -861,7 +965,9 @@ async function setupTaskModelSettings() {
       entry.models[provider].forEach((model) => {
         const option = document.createElement("option");
         option.value = model;
-        option.textContent = entry.defaults?.[provider] === model ? `${model} (${t.defaultMark})` : model;
+        const cost = taskCostUsd(task, entry, model, speeds);
+        option.textContent = (entry.defaults?.[provider] === model ? `${model} (${t.defaultMark})` : model)
+          + (cost === null ? "" : `, ${formatUsd(cost)}`);
         option.selected = entry.choice === model;
         group.append(option);
       });
