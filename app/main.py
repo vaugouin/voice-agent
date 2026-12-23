@@ -673,9 +673,9 @@ def request_voice(request: Request, soul: Soul | None = None) -> str:
     costing the user a session.
     """
     override = str(request.query_params.get("voice") or "").strip().lower()
-    if override in REALTIME_VOICES:
+    if override in SUPPORTED_VOICES:
         return override
-    if soul and soul.voice in REALTIME_VOICES:
+    if soul and soul.voice in SUPPORTED_VOICES:
         return soul.voice
     return agent_voice()
 
@@ -774,6 +774,21 @@ REALTIME_VOICES = {
     "marin",
     "cedar",
 }
+# GPT Live's own voices (the "Voice options" table of OpenAI's Live conversations guide, read
+# 2026-12-23): recorded from real speakers ("Natural") except quartz, beacon, delta and cinder
+# ("Generated"). They exist only on Live, not on the Realtime API the bench still drives, so a
+# persona that declares one cannot be benched; `?voice=` tries one without touching a persona.
+# English: pearl, quartz, ripple (Australian), halo, vesper (British), aabha (Indian), willow,
+# stone (Irish), gleam, meridian (North American), beacon (Filipino), delta, cinder (Southern
+# U.S.); French: brise (feminine), sillage (masculine).
+LIVE_ONLY_VOICES = {
+    "yomna", "nader", "pearl", "quartz", "ripple", "halo", "vesper", "aabha", "willow",
+    "stone", "gleam", "meridian", "bossa", "tempo", "beacon", "delta", "cinder", "calandria",
+    "compas", "hornero", "luciernaga", "destello", "senda", "lino", "nuri", "juni", "flitz",
+    "brise", "sillage", "nira", "harema", "shida", "noeul", "sandeul", "bailin", "tanyang",
+    "yaz", "orkun",
+}
+SUPPORTED_VOICES = REALTIME_VOICES | LIVE_ONLY_VOICES
 DEFAULT_REALTIME_VOICE = "ash"
 DEFAULT_REALTIME_MODEL = "gpt-realtime-2.1"
 DEFAULT_LIVE_MODEL = "gpt-live-1.2"
@@ -975,11 +990,11 @@ def _log_soul_startup() -> None:
             flush=True,
         )
     active = resolve_soul()
-    if active.voice in REALTIME_VOICES:
+    if active.voice in SUPPORTED_VOICES:
         voice, source = active.voice, "persona"
     else:
         env_voice = str(os.getenv("AGENT_VOICE") or "").strip().lower()
-        if env_voice in REALTIME_VOICES:
+        if env_voice in SUPPORTED_VOICES:
             voice, source = env_voice, "AGENT_VOICE"
         else:
             voice, source = DEFAULT_REALTIME_VOICE, "built-in default"
@@ -1797,12 +1812,12 @@ def agent_voice() -> str:
     voice = os.getenv("AGENT_VOICE", DEFAULT_REALTIME_VOICE).strip()
     if not voice:
         voice = DEFAULT_REALTIME_VOICE
-    if voice not in REALTIME_VOICES:
+    if voice not in SUPPORTED_VOICES:
         raise HTTPException(
             status_code=500,
             detail=(
                 f"Unsupported AGENT_VOICE: {voice}. "
-                f"Supported voices: {', '.join(sorted(REALTIME_VOICES))}"
+                f"Supported voices: {', '.join(sorted(SUPPORTED_VOICES))}"
             ),
         )
     return voice
@@ -3281,7 +3296,7 @@ def realtime_session_config(
     structured_card_focus: bool = True,
     soul: Soul | None = None,
 ) -> dict[str, Any]:
-    selected_voice = voice if voice in REALTIME_VOICES else DEFAULT_REALTIME_VOICE
+    selected_voice = voice if voice in SUPPORTED_VOICES else DEFAULT_REALTIME_VOICE
     realtime_model = os.getenv("OPENAI_REALTIME_MODEL", DEFAULT_REALTIME_MODEL).strip() or DEFAULT_REALTIME_MODEL
     # VOICE-AGENT-103: persona comes from SOUL.md, not from inline prose. VOICE-AGENT-118:
     # that persona is now one of several (`soul_instructions` = persona + non-negotiable core)
@@ -3642,7 +3657,7 @@ async def list_souls() -> dict[str, Any]:
                 # The voice the character declares, and the avatar a client can display for it.
                 # Empty voice = this persona defers to AGENT_VOICE; empty avatar = no portrait
                 # shipped for this slug, so a client knows not to request a 404.
-                "voice": soul.voice if soul.voice in REALTIME_VOICES else "",
+                "voice": soul.voice if soul.voice in SUPPORTED_VOICES else "",
                 "avatar": (
                     f"static/souls/{soul.slug}.webp"
                     if (STATIC_DIR / "souls" / f"{soul.slug}.webp").is_file()

@@ -6476,9 +6476,17 @@ function text2SqlChipOptions(upstream) {
 
 // The representation to draw: the user's earlier chip choice when this result offers it, else
 // the API's default. "Shape decides, intent disambiguates, the user has the last word."
+// A form named in the new question ("on a map", "plot X against Y", "grouped by", "as a
+// lineage": the API's `intent.requested_view`) is the user's latest word and beats the
+// remembered chip. Without this, a "switch to cover flow" early in a conversation kept drawing
+// every later map, scatter and group as a carousel, since the API offers `cover-flow` beside
+// any result with pictures (James Bond replay of 2026-12-23, five asks in a row).
 function resolveText2SqlRepresentation(upstream, preferred = t2sPreferredRepresentation) {
   const fallback = String(upstream?.representation || "").trim();
   if (T2S_ANSWER_REPRESENTATIONS.includes(fallback)) {
+    return fallback;
+  }
+  if (String(upstream?.intent?.requested_view || "").trim()) {
     return fallback;
   }
   if (preferred && text2SqlChipOptions(upstream).includes(preferred)) {
@@ -14072,6 +14080,12 @@ function sendEvent(event) {
     event.event_id = `voice_agent_${++liveClientEventSerial}`;
   }
   dc.send(JSON.stringify(event));
+  // response.create runs the delegated backend: the agent is working from now on, even before
+  // the round's own response.created arrives (refreshLiveActivity(), status and holding line).
+  if (event.type === "response.create") {
+    liveRoundRequestedAt = Date.now();
+    refreshLiveActivity();
+  }
   return true;
 }
 
@@ -15100,6 +15114,7 @@ function cleanupConnection() {
   pc = undefined;
   liveAudioSender = null;
   liveSessionReady = false;
+  resetLiveActivity();
   clearTimeout(liveInputTranscriptTimer);
   clearTimeout(liveOutputTranscriptTimer);
   liveInputTranscript = "";
@@ -17167,13 +17182,24 @@ const DETAIL_SHED_STEPS = [
     drop: [...DETAIL_MEDIA_LISTS, "cast", "crew", "topics", "lists", "movements"],
     cap: { similar: 8, recommendations: 8, like: 8, locations: 12 },
   },
+  // The three recommendation lists are slimmed here, never dropped: the core persona rule only
+  // lets the model recommend titles from them and has it say it has nothing to suggest when
+  // they are missing. Dropping them made "If I like this movie, what should I watch next?"
+  // on Obsession answer "I don't have a next film" under GPT Live's 14 KB budget (typed replay
+  // of 2026-12-23), where v1 had named three; a slim row is about 90 bytes instead of 250-370.
   {
     label: "essentials",
-    drop: [...DETAIL_MEDIA_LISTS, "cast", "crew", "topics", "lists", "movements", "similar", "recommendations", "like"],
+    drop: [...DETAIL_MEDIA_LISTS, "cast", "crew", "topics", "lists", "movements", "pagination"],
     // VOICE-AGENT-227: capped, never dropped. Narrative rows come first, so the cap keeps
     // where the story is set and the first filming places.
     cap: { locations: 8 },
+    slim: { similar: 6, recommendations: 6, like: 6 },
   },
+];
+// The fields a slimmed recommendation row keeps: what the model needs to name a title, place
+// it in time, and give the shared topics of a "like" row as the reason.
+const DETAIL_SLIM_ROW_KEYS = [
+  "ID_MOVIE", "MOVIE_TITLE", "ID_SERIE", "SERIE_TITLE", "DAT_RELEASE", "DAT_FIRST_AIR", "LIKE_TOPICS",
 ];
 
 // Returns a lighter `detail`, or null when this step would change nothing (so the caller does
@@ -17190,6 +17216,14 @@ function shedDetailLists(detail, shed) {
       continue;
     }
     if (shed.drop && shed.drop.includes(key)) {
+      changed = true;
+      continue;
+    }
+    const slim = shed.slim && shed.slim[key];
+    if (slim) {
+      out[key] = value.slice(0, slim).map((row) => (row && typeof row === "object"
+        ? Object.fromEntries(DETAIL_SLIM_ROW_KEYS.filter((k) => k in row).map((k) => [k, row[k]]))
+        : row));
       changed = true;
       continue;
     }
@@ -17541,8 +17575,9 @@ const TOOL_HOLDING_LINE_DELAY_MS = 2500;
 
 function scheduleHoldingLine(_reason, _delayMs) {
   // GPT Live speaks while its delegated backend works. A Realtime-style filler
-  // would launch another backend task; the old 900/2500 ms timers did nothing
-  // except post "holding_line_skipped" diagnostics.
+  // (response.create) would launch another backend task, so these per-tool timers stay
+  // off; the Live holding line is speakLiveHoldingLine(), a commentary armed by
+  // refreshLiveActivity() whenever the backend is busy and nothing has been said.
   return null;
 }
 
@@ -18716,6 +18751,7 @@ function flushLiveInputTranscript({ allowLook = true } = {}) {
   addRetainedContext({ type: "user", text: transcript });
   clientLog("user_transcript", { transcript, source: "live", start_ms, end_ms, fragments });
   if (allowLook && !agentAboutIntent(transcript)) startArmedLookTurnFromTranscript(transcript);
+  refreshLiveActivity();
 }
 
 function flushLiveOutputTranscript() {
@@ -18735,6 +18771,131 @@ function flushLiveOutputTranscript() {
     liveTypedTurnPending = false;
   }
   hidePersonaBadge();
+  refreshLiveActivity();
+}
+
+// Live status and holding line (2026-12-23). GPT Live emits none of the Realtime events the
+// status used to follow (input_audio_buffer.*, response.created, response.done), so the
+// status stayed "Connected" for a whole conversation. It is derived here from what Live does
+// send: input transcript deltas (the caller speaks), output transcript deltas (the agent
+// speaks), and the nested rounds of the delegated Responses backend (the agent works).
+//
+// The backend is "busy" while a round runs, while a browser tool call is in flight, or once
+// the browser has sent response.create and the next round has not started yet. A browser tool
+// that asks for no new round (play_trailer on success) therefore leaves it idle.
+//
+// The holding line: in the replay of seven demo videos (2026-12-23, 41 spoken turns), Live
+// spoke its opening filler at once, then stayed silent while gpt-6-sol chained its rounds:
+// 9.2 s median, 32 s at worst, 19 turns over 8 s, against a v1 that said "I'm looking this
+// up". When the backend is busy and nothing has been said for LIVE_HOLDING_LINE_FIRST_MS, the
+// browser appends a commentary telling Live to say it is still looking. Commentary is the
+// documented way to give Live something to say aloud; the content states a verified fact
+// (the search is still running), never a result. It is not a response.create, which is what
+// the disabled Realtime holding line would have sent and what would start another backend task.
+const LIVE_HOLDING_LINE_FIRST_MS = 7000;
+const LIVE_HOLDING_LINE_REPEAT_MS = 15000;
+const LIVE_HOLDING_LINE_MAX = 2;
+const LIVE_ROUND_START_TIMEOUT_MS = 45000;
+let liveRoundActive = false;
+let liveRoundRequestedAt = 0;
+let liveHoldingLineTimer = null;
+let liveHoldingLineCount = 0;
+let liveBusySince = 0;
+let liveLastSpeechAt = 0;
+
+function liveBackendBusy() {
+  if (liveRoundRequestedAt && Date.now() - liveRoundRequestedAt > LIVE_ROUND_START_TIMEOUT_MS) {
+    liveRoundRequestedAt = 0;
+  }
+  return liveRoundActive || toolCallsInFlight > 0 || liveRoundRequestedAt > 0;
+}
+
+function liveAgentSpeaking() {
+  return Boolean(liveOutputTranscript);
+}
+
+function refreshLiveActivity() {
+  if (!liveSessionReady) return;
+  const busy = liveBackendBusy();
+  if (busy && !liveBusySince) {
+    liveBusySince = Date.now();
+  } else if (!busy) {
+    liveBusySince = 0;
+    liveHoldingLineCount = 0;
+  }
+  if (liveAgentSpeaking()) {
+    setStatus("Responding", "live");
+  } else if (busy) {
+    setStatus("Thinking", "live");
+  } else if (liveInputTranscript) {
+    setStatus("Listening", "live");
+  } else {
+    setStatus("Connected", "live");
+  }
+  armLiveHoldingLine();
+}
+
+function clearLiveHoldingLine() {
+  clearTimeout(liveHoldingLineTimer);
+  liveHoldingLineTimer = null;
+}
+
+function armLiveHoldingLine() {
+  clearLiveHoldingLine();
+  if (!liveBackendBusy() || liveHoldingLineCount >= LIVE_HOLDING_LINE_MAX) return;
+  const wait = liveHoldingLineCount ? LIVE_HOLDING_LINE_REPEAT_MS : LIVE_HOLDING_LINE_FIRST_MS;
+  const quietSince = Math.max(liveLastSpeechAt, liveBusySince || Date.now());
+  const delay = Math.max(250, quietSince + wait - Date.now());
+  liveHoldingLineTimer = window.setTimeout(speakLiveHoldingLine, delay);
+}
+
+function speakLiveHoldingLine() {
+  liveHoldingLineTimer = null;
+  const skip = !liveBackendBusy() ? "backend idle"
+    : liveAgentSpeaking() ? "agent speaking"
+    : liveInputTranscript ? "caller speaking"
+    // A typed turn with the speaker on is heard like a spoken one: in the typed replay of
+    // 2026-12-23 a "typed turn" skip left "Tell me about Bernadette Nakamura" silent for 64 s
+    // (three searches), since liveTypedTurnPending stays set until the agent first speaks.
+    : !speakerOutputEnabled ? "speaker off"
+    : videoModalOpen ? "video open"
+    : "";
+  if (skip) {
+    if (skip === "agent speaking" || skip === "caller speaking") armLiveHoldingLine();
+    return;
+  }
+  const french = activeUiLanguage === "fr";
+  const silentMs = Date.now() - Math.max(liveLastSpeechAt, liveBusySince);
+  const sent = sendEvent({
+    type: "session.commentary.append",
+    delegation_id: null,
+    event_id: `holding_line_${Date.now()}`,
+    content: "Status only, not a result: the database search is still running. "
+      + `Tell the caller in ${french ? "French" : "English"}, in one short sentence of at most eight words, `
+      + (liveHoldingLineCount ? "that you are still on it. " : "that you are still looking. ")
+      + "Do not answer, guess, name or describe any data, do not apologize, ask nothing, "
+      + "and do not start any new task.",
+  });
+  liveHoldingLineCount += 1;
+  clientLog(sent ? "holding_line" : "holding_line_skipped", {
+    source: "live",
+    count: liveHoldingLineCount,
+    silent_ms: silentMs,
+    busy_ms: Date.now() - liveBusySince,
+    tool_calls_in_flight: toolCallsInFlight,
+    ...(sent ? {} : { reason_skipped: "data channel closed" }),
+  });
+  liveLastSpeechAt = Date.now();
+  armLiveHoldingLine();
+}
+
+function resetLiveActivity() {
+  clearLiveHoldingLine();
+  liveRoundActive = false;
+  liveRoundRequestedAt = 0;
+  liveHoldingLineCount = 0;
+  liveBusySince = 0;
+  liveLastSpeechAt = 0;
 }
 
 function liveTranscriptHasNewTurn(previousEndMs, startMs) {
@@ -18804,6 +18965,7 @@ async function handleServerEvent(event) {
     showUserSubtitleText(liveInputTranscript);
     clearTimeout(liveInputTranscriptTimer);
     liveInputTranscriptTimer = window.setTimeout(flushLiveInputTranscript, LIVE_TRANSCRIPT_QUIET_MS);
+    refreshLiveActivity();
     return;
   }
   if (event.type === "session.output_transcript.delta") {
@@ -18820,6 +18982,8 @@ async function handleServerEvent(event) {
     showPersonaBadge();
     clearTimeout(liveOutputTranscriptTimer);
     liveOutputTranscriptTimer = window.setTimeout(flushLiveOutputTranscript, LIVE_TRANSCRIPT_QUIET_MS);
+    liveLastSpeechAt = Date.now();
+    refreshLiveActivity();
     return;
   }
   if (event.type === "session.delegation.created") {
@@ -18828,6 +18992,8 @@ async function handleServerEvent(event) {
       target: event.delegation?.target || null,
       offset_ms: event.offset_ms ?? null,
     });
+    if (event.delegation?.target !== "client") liveRoundRequestedAt = Date.now();
+    refreshLiveActivity();
     return;
   }
   if (event.type === "response.event") {
@@ -18835,6 +19001,11 @@ async function handleServerEvent(event) {
     const delegationId = event.delegation_id || "uncorrelated";
     const backend = liveBackendResponses.get(delegationId) || { text: "", hadTool: false };
     liveBackendResponses.set(delegationId, backend);
+    if (nested.type === "response.created") {
+      liveRoundActive = true;
+      liveRoundRequestedAt = 0;
+      refreshLiveActivity();
+    }
     if (nested.type === "response.output_text.delta") {
       backend.text += nested.delta || "";
     } else if (nested.type === "response.output_text.done" && !backend.text) {
@@ -18848,7 +19019,9 @@ async function handleServerEvent(event) {
     if (nested.type === "response.output_item.done" && nested.item?.type === "function_call") {
       backend.hadTool = true;
       await handleFunctionCall(nested.item);
+      refreshLiveActivity();
     } else if (nested.type === "response.completed" || nested.type === "response.failed") {
+      liveRoundActive = false;
       if (nested.type === "response.failed") {
         setStatus("Task failed", "error");
         clientLog("live_backend_failed", {
@@ -18880,8 +19053,9 @@ async function handleServerEvent(event) {
         if (!backend.hadTool || answer) liveBackendResponses.delete(delegationId);
         awaitingToolResponse = false;
         clearToolResponseWatchdog();
-        setStatus("Connected", "live");
+        refreshLiveActivity();
       }
+      if (!liveBackendBusy()) clearLiveHoldingLine();
     }
     return;
   }
@@ -19150,6 +19324,7 @@ async function start({ reconnecting = false, textOnly = false } = {}) {
   const nextPc = new PeerConnection();
   pc = nextPc;
   liveSessionReady = false;
+  resetLiveActivity();
   // Negotiate audio without requiring microphone permission for a typed first turn.
   liveAudioSender = nextPc.addTransceiver("audio", { direction: "sendrecv" }).sender;
   await attachSilentLiveAudio(liveAudioSender);
