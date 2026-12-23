@@ -19494,6 +19494,18 @@ async function start({ reconnecting = false, textOnly = false } = {}) {
 
   const answerSdp = await sdpResponse.text();
   if (!sdpResponse.ok) {
+    // An account without GPT Live access gets a sentence on screen, not only "Start failed"
+    // (live_unavailable, logged server-side as live_session_refused).
+    let detail = null;
+    try {
+      detail = JSON.parse(answerSdp)?.detail;
+    } catch (_error) {
+      detail = null;
+    }
+    if (detail?.error_code === "live_unavailable") {
+      showSubtitleText(detail.error);
+      setStatus("Voice unavailable", "error");
+    }
     throw new Error(answerSdp);
   }
   structuredCardFocusActive = sdpResponse.headers.get("X-Structured-Card-Focus") === "1";

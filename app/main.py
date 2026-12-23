@@ -4023,6 +4023,36 @@ async def create_live_session(request: Request) -> PlainTextResponse:
             json=body,
         )
 
+    # 2026-12-23: whether every OpenAI account may open a GPT Live session is not documented,
+    # and the bring-your-own-key demo runs on the visitor's account. A refusal for the account
+    # (403, 404 for a model the account cannot see, or 400 `invalid_model` / `model_not_found`,
+    # which is what an unknown Live model gets: measured 2026-12-23) is logged as `live_session_refused` with
+    # OpenAI's status and error code, never the key, so the logs answer the question visitor by
+    # visitor, and the page shows a sentence instead of a bare "Start failed".
+    try:
+        openai_error = (response.json().get("error") or {}) if response.status_code >= 400 else {}
+    except ValueError:
+        openai_error = {}
+    if not isinstance(openai_error, dict):
+        openai_error = {}
+    if response.status_code in (403, 404) or (
+        response.status_code == 400 and openai_error.get("code") in {"invalid_model", "model_not_found"}
+    ):
+        write_client_log("live_session_refused", {
+            "status": response.status_code,
+            "code": openai_error.get("code"),
+            "type": openai_error.get("type"),
+            "message": str(openai_error.get("message") or "")[:300],
+            "model": body["session"].get("model"),
+            "byok": BYOK_REQUIRED,
+        })
+        raise HTTPException(status_code=response.status_code, detail={
+            "error_code": "live_unavailable",
+            "error": (
+                "This OpenAI account cannot open a GPT Live session (OpenAI answered "
+                f"{response.status_code}). The app needs access to {body['session'].get('model')}."
+            ),
+        })
     if response.status_code >= 400:
         raise HTTPException(status_code=response.status_code, detail=response.text)
     try:
@@ -5911,6 +5941,9 @@ HARNESS_LOG_EVENTS = frozenset({
     # 2026-12-23: the Settings toggle for card pointing, off by default (each pointer is a paid
     # backend round on GPT Live); without it a log cannot say why a session had no card marks.
     "card_focus_setting",
+    # 2026-12-23: OpenAI refused the GPT Live session for this account (403/404). The only
+    # evidence of whether Live is open to every visitor's account.
+    "live_session_refused",
     "structured_card_focus_session",
     # VOICE-AGENT-120: the same-title disambiguation highlight is driven client-side on the
     # audio-transcript timeline (no tool call), so this is the only trace that it fired — one
