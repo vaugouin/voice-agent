@@ -1160,7 +1160,7 @@ including typed requests sent on an open voice connection, use the profile that
 connection actually opened with. Per-response presentation instructions
 expire after that answer, so the next film question uses the ordinary cinema rules.
 
-The persona choices (six on the owner instance, four in the demo) retain the same selection timing: typed requests use the current
+The six persona choices retain the same selection timing: typed requests use the current
 Settings choice, while an open voice connection keeps the profile it was created with.
 Open explanations differ in stance and length: `video-store` gives and defends a viewing
 judgment; `scholar` explains a mechanism; `chatterbox` develops several connected angles;

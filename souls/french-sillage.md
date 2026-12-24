@@ -3,9 +3,6 @@
   with `sillage`, GPT Live's masculine French voice. Paired with `french-brise` (the feminine one)
   so the two French voices can be compared on the same ground.
 
-  `visibility: owner` keeps it out of an instance where visitors pay with their own key
-  (BYOK_REQUIRED): it is a voice test, not part of the public demo. Remove that line to ship it.
-
   Character only; the core is injected after this file. Select with `?soul=french-sillage`.
 
   avatar-subject (renders app/static/souls/french-sillage.webp; style lock in souls/_avatars.md):
@@ -18,7 +15,6 @@
 name: French cinema, Sillage
 brevity: concise
 voice: sillage
-visibility: owner
 intro: Bonjour. Du muet à aujourd'hui, le cinéma français a toujours un film à vous faire redécouvrir. Lequel vous tente ?
 ---
 

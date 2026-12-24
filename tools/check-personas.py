@@ -109,9 +109,12 @@ def contracts(module, root, baseline):
             failures.append(description)
 
     check(default_snapshot(module, root) == baseline, "default instructions or default/core bytes changed")
-    check(set(module.AGENT_SOULS) == {"default", "video-store", "scholar", "chatterbox", "french-brise", "french-sillage"}, "exactly six personas are selectable on the owner instance")
+    check(set(module.AGENT_SOULS) == {"default", "video-store", "scholar", "chatterbox", "french-brise", "french-sillage"}, "exactly six personas are selectable")
     with patch.object(module, "BYOK_REQUIRED", True):
-        check(set(module._read_agent_souls()) == {"default", "video-store", "scholar", "chatterbox"}, "owner-only personas stay out of the demo")
+        check(set(module._read_agent_souls()) == set(module.AGENT_SOULS), "the demo offers the same personas")
+        read_soul = module._read_soul
+        with patch.object(module, "_read_soul", lambda path, slug: read_soul(path, slug)._replace(owner_only=slug == "scholar")):
+            check("scholar" not in module._read_agent_souls(), "a persona marked visibility: owner stays out of the demo")
     for slug in module.AGENT_SOULS:
         check((module.FRENCH_CINEMA_SEARCH_SCOPE in assembled(module, root, "voice", slug)) == slug.startswith("french-"),
               f"{slug}: French-language search scope only for the two specialists")
