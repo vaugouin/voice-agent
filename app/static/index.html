@@ -306,6 +306,15 @@
           </span>
           <label class="cardFocusToggle" style="display: flex; align-items: center; gap: 8px; color: var(--text-primary); font-size: 0.92rem;"><input id="cardFocusToggle" type="checkbox" /> Point at each card</label>
         </div>
+        <!-- Tips for a newcomer: on by default, off here or after two refusals in a row
+             (setupTipsSetting() and noteTipClosed() in app.js). -->
+        <div class="menuSpeed" id="tipsSetting">
+          <span>
+            <strong>Tips</strong>
+            <span>After an answer, now and then, one thing the app can do that you have not tried yet: two per conversation at most, each one once. They stop by themselves after two refusals in a row. Saved on this device.</span>
+          </span>
+          <label class="cardFocusToggle" style="display: flex; align-items: center; gap: 8px; color: var(--text-primary); font-size: 0.92rem;"><input id="tipsToggle" type="checkbox" /> Show tips</label>
+        </div>
         <!-- The API instance (colour) and version that answer this app, read-only: the server
              decides (runtime/text2sql-url), there is nothing to choose. Filled by
              refreshApiVersionLines() in app.js from /tool/health. -->

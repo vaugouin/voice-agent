@@ -50,9 +50,37 @@ ${region("function foldLanguageText(", "\nfunction normalizedIntentText(")}
 ${region("function personaDisplayName(", "\nfunction renderPersonaPicker(")}
 ${region("// App messages (2026-12-24)", "// End of the message queue")}
 ${region("// Persona offer (VOICE-AGENT-286)", "function switchConversationPersona(")}
+const document = { querySelector: () => null };
+const BYOK_REQUIRED = false, WELCOME_SPOKEN_QUESTION_USD = 0.09, T2S_GRID_REPRESENTATIONS = ["card-grid", "value-cards"];
+let spokenQuestionUsd = null, activeUiLanguage = "en", textChatInFlight = false, userMicrophoneOpen = false;
+let backendBusy = false, liveInputTranscript = "", t2sView = null, asked = [];
+const resultsPanel = { hidden: false }, questionInput = { value: "" };
+const liveBackendBusy = () => backendBusy, liveAgentSpeaking = () => false, realtimeUnavailableReason = () => "";
+const text2SqlChipOptions = (upstream) => upstream.chips || [], text2SqlRepresentationLabel = (rep) => rep;
+const detailRequestFromRecord = (record) => record?.ID_MOVIE ? { id: record.ID_MOVIE } : null;
+const runShowcaseQuestion = (question) => asked.push(question);
+const showRecordDetail = async (record) => { learnTip("card"); asked.push(record.ID_MOVIE); };
+const switchText2SqlRepresentation = (rep) => { t2sView.rep = rep; };
+const toggleMicrophone = () => { userMicrophoneOpen = true; };
+${region("// Tips for a newcomer (VOICE-AGENT-287)", "// Welcome of a first visit")}
+// One question and its answer, up to the moment a tip may appear.
+function turn({ entity = "movie", chips = ["card-grid", "cover-flow", "table"], extraction = {}, spoken = false, rows = 3 } = {}) {
+  noteTipQuestion({ spoken });
+  const upstream = { result_entity: entity, chips, entity_extraction: extraction };
+  noteTipSearch(upstream);
+  t2sView = { upstream, chips, rep: "card-grid", body: { isConnected: true },
+    rows: Array.from({ length: rows }, (_, index) => ({ data: { ID_MOVIE: index + 1 } })) };
+  noteTipAnswer();
+  advance(2500);
+}
+const tips = { turn, learnTip, setTipsEnabled, tipsEnabled, asked: () => asked, view: () => t2sView.rep,
+  set: (values) => { if ("busy" in values) backendBusy = values.busy; if ("draft" in values) questionInput.value = values.draft;
+    if ("language" in values) activeUiLanguage = values.language; },
+  newConversation: () => { resetAppMessages(); resetTips(); t2sView = null; },
+  fresh: () => { reset(); tipsLearned.clear(); resetTips(); t2sView = null; asked = []; userMicrophoneOpen = false; activeUiLanguage = "en"; } };
 const shown = () => drawn?.id ?? null;
 const reset = () => { resetAppMessages(); busy = false; stored = {}; realtimeSessionSoul = "default"; };
-globalThis.api = { utteranceLanguage, enqueueAppMessage, withdrawAppMessage, closeAppMessage, resetAppMessages, considerPersonaOffer,
+globalThis.api = { tips, utteranceLanguage, enqueueAppMessage, withdrawAppMessage, closeAppMessage, resetAppMessages, considerPersonaOffer,
   personasToOffer, advance, shown, reset, drawn: () => drawn, logs, stored: () => stored,
   setBusy: (value) => { busy = value; }, setSoul: (slug) => { realtimeSessionSoul = slug; }, P: APP_MESSAGE_PRIORITY };`;
 const sandbox = { console };
@@ -155,6 +183,62 @@ api.setSoul("french-brise");
 api.stored()["voiceAgent.lastPersona.en"] = "scholar";
 api.considerPersonaOffer("Show me the best thrillers of the seventies");
 check("last English persona first", api.drawn()?.actions.map((action) => action.id), ["scholar", "default"]);
+
+const { tips } = api;
+const click = () => { const action = api.drawn().actions[0]; api.closeAppMessage("action"); action.run(); };
+tips.fresh();
+tips.turn();
+check("first list: the follow-up tip", [api.shown(), api.drawn()?.actions[0].label], ["tip-follow-up", "And which one is the oldest?"]);
+click();
+check("its button asks the question", tips.asked(), ["And which one is the oldest?"]);
+tips.turn();
+check("second answer: the poster tip", api.shown(), "tip-card");
+tips.turn();
+check("two per conversation", api.shown(), null);
+tips.newConversation();
+tips.turn();
+check("new conversation: each tip once per device", api.shown(), null);
+tips.turn();
+check("second result with chips: the other form", [api.shown(), api.drawn()?.actions[0].label], ["tip-view", "cover-flow"]);
+click();
+check("its button switches the form", tips.view(), "cover-flow");
+tips.turn();
+check("three questions on films: the awards", api.shown(), "tip-awards");
+api.closeAppMessage("timeout");
+tips.newConversation();
+tips.turn(); tips.turn(); tips.turn();
+check("three typed questions: the microphone", api.shown(), "tip-voice");
+
+tips.fresh();
+["follow-up", "card", "view"].forEach(tips.learnTip);
+tips.turn(); tips.turn({ extraction: { Award_name1: "Oscar" } }); tips.turn({ spoken: true });
+check("award asked and voice used: nothing left to teach", api.shown(), null);
+
+tips.fresh();
+tips.set({ busy: true });
+tips.turn();
+check("not while the agent works", api.shown(), null);
+tips.set({ busy: false, draft: "And" });
+api.advance(3000);
+check("not while the user types", api.shown(), null);
+tips.set({ draft: "" });
+api.advance(1500);
+check("then once it is quiet", api.shown(), "tip-follow-up");
+
+tips.fresh();
+tips.set({ language: "fr" });
+tips.turn();
+check("in French", api.drawn()?.actions[0].label, "Et lequel est le plus ancien ?");
+api.closeAppMessage("dismissed");
+tips.turn();
+api.closeAppMessage("dismissed");
+check("two refusals in a row: off", tips.tipsEnabled(), false);
+tips.newConversation();
+tips.turn(); tips.turn();
+check("off: nothing", api.shown(), null);
+tips.setTipsEnabled(true);
+tips.turn();
+check("switched on again", api.shown() !== null, true);
 
 console.log(`${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

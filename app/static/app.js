@@ -9500,6 +9500,7 @@ function buildText2SqlChips(chips, active) {
     chip.textContent = text2SqlRepresentationLabel(rep);
     chip.setAttribute("aria-pressed", rep === active ? "true" : "false");
     chip.addEventListener("click", () => {
+      learnTip("view");
       switchText2SqlRepresentation(rep);
     });
     bar.append(chip);
@@ -9777,6 +9778,7 @@ function applyRequestedRepresentation(view, source) {
   } else if (!representation) {
     result = { ok: false, view, representation: "", available, error: "not_available" };
   } else {
+    learnTip("view");
     switchText2SqlRepresentation(representation);
     result = { ok: true, view, representation, available, error: "" };
   }
@@ -12437,6 +12439,7 @@ async function showRecordDetail(record, { skipHistory = false, ui_language = "" 
   // the conversation continues on the chosen entity (done before navigation so it still
   // fires even when the page is already the current view).
   maybeResolveDisambiguationByClick(record);
+  if (!skipHistory) learnTip("card");  // a click; Back and Forward come here with skipHistory
   dismissLaunchShowcase();
   setConversationActive(true);
   activeUiLanguage = currentUiLanguage({ ui_language });
@@ -12619,6 +12622,7 @@ async function renderText2SqlResult(output, args, { append = false, skipHistory 
   if (!append && isSearchContinuationPage(output, upstream, args)) {
     append = true;
   }
+  if (!append && !skipHistory) noteTipSearch(upstream);
   // The search now on screen, for the detail calls of the same turn (detailCallKeepsSearchOnScreen).
   if (!append) {
     const single = rows.length === 1 ? (rows[0]?.data || rows[0]) : null;
@@ -13798,7 +13802,7 @@ function playPersonaIntro(persona) {
 // App messages (2026-12-24): what the app has to tell the user, with a call to action. Any part
 // of the page hands one to enqueueAppMessage(); they are shown one at a time, highest priority
 // first, at the bottom of the window, without stopping the conversation. The persona offer below
-// is the first user; tips for someone discovering the app are meant to come next.
+// was the first user; the tips for a newcomer, further down, have the lowest priority.
 //
 // A message: {
 //   id          stable name, also its key for "already shown" and in the log
@@ -13810,6 +13814,7 @@ function playPersonaIntro(persona) {
 //   expiresMs   how long it may wait in the queue before it is out of date
 //   durationMs  how long it stays on screen when nobody touches it
 //   isEligible  checked again right before showing; false drops the message
+//   onClosed(reason)  after it has been closed by an action, a refusal or the clock
 //   open()      draws the message itself instead of the box at the bottom (the welcome dialog);
 //               whoever draws it calls closeAppMessage()
 // }
@@ -13899,6 +13904,7 @@ function closeAppMessage(reason) {
   }
   hideAppMessage();
   clientLog("app_message_closed", { id: message.id, reason });
+  message.onClosed?.(reason);
   appMessageNextAt = Date.now() + APP_MESSAGE_GAP_MS;
   pumpAppMessages();
 }
@@ -14196,6 +14202,215 @@ function deliverPersonaHandover() {
     content: `The caller has just chosen you to continue this conversation in ${name}. Say in ${name}, in one short `
       + "sentence, that you are taking over, then wait. Do not repeat the previous answer and do not start any task.",
   });
+}
+
+// ---------------------------------------------------------------------------------------
+// Tips for a newcomer (VOICE-AGENT-287): after an answer, once everybody is silent, one thing the
+// app can do and this user has not found yet, with a button that does it. At most one per answer,
+// TIP_MAX_PER_CONVERSATION per conversation, each once per device, and none for what the user has
+// already done alone (learnTip). Two refusals in a row switch the tips off on this device; Settings
+// switches them back on.
+// ---------------------------------------------------------------------------------------
+const TIP_SETTING_STORAGE_KEY = "voiceAgent.tips";            // "0": off
+const TIP_LEARNED_STORAGE_KEY = "voiceAgent.tipsLearned";     // what the user already knows how to do
+const TIP_REFUSALS_STORAGE_KEY = "voiceAgent.tipRefusals";    // refusals in a row
+const TIP_MAX_PER_CONVERSATION = 2;
+const TIP_MAX_REFUSALS = 2;
+// The end of an answer is only known LIVE_TRANSCRIPT_QUIET_MS (2.8 s) after its last word: with this
+// the tip comes about five seconds after the voice has stopped.
+const TIP_QUIET_MS = 2000;
+const TIP_GIVE_UP_MS = 30000;
+// From the form that says the most to the one that says the least: the first one offered by the chips.
+const TIP_VIEW_ORDER = ["map", "timeline", "ranked-bars", "histogram", "scatter", "hierarchy", "compare-cards",
+  "share-bar", "trend-columns", "flag-list", "sequence-strip", "chain", "cover-flow", "table", "card-grid", "value-cards"];
+let tipTimer = null;
+let tipConversation = newTipConversation();
+
+function newTipConversation() {
+  return { questions: 0, typed: 0, shown: 0, views: 0, entities: [], considered: 0 };
+}
+
+function tipStorage(key, value) {
+  try {
+    if (value === undefined) return window.localStorage.getItem(key);
+    window.localStorage.setItem(key, value);
+  } catch (_error) {
+    // Blocked storage: what is learned lasts for the page only, through tipsLearned.
+  }
+  return null;
+}
+
+const tipsLearned = new Set((tipStorage(TIP_LEARNED_STORAGE_KEY) || "").split(",").filter(Boolean));
+
+function tipsEnabled() {
+  return tipStorage(TIP_SETTING_STORAGE_KEY) !== "0";
+}
+
+function setTipsEnabled(enabled) {
+  tipStorage(TIP_SETTING_STORAGE_KEY, enabled ? "1" : "0");
+  tipStorage(TIP_REFUSALS_STORAGE_KEY, "0");
+  const toggle = document.querySelector("#tipsToggle");
+  if (toggle) toggle.checked = enabled;
+  clientLog("tips_setting", { enabled });
+}
+
+function setupTipsSetting() {
+  const toggle = document.querySelector("#tipsToggle");
+  if (!toggle) return;
+  toggle.checked = tipsEnabled();
+  toggle.addEventListener("change", () => setTipsEnabled(toggle.checked));
+}
+
+function learnTip(name) {
+  if (tipsLearned.has(name)) return;
+  tipsLearned.add(name);
+  tipStorage(TIP_LEARNED_STORAGE_KEY, [...tipsLearned].join(","));
+  withdrawAppMessage(`tip-${name}`);
+}
+
+function resetTips() {
+  clearTimeout(tipTimer);
+  tipConversation = newTipConversation();
+}
+
+// The rows of a list of films or series on screen, else an empty list.
+function tipListOnScreen() {
+  if (resultsPanel.hidden || !t2sView?.body?.isConnected) return [];
+  if (!["movie", "serie"].includes(t2sView.upstream?.result_entity)) return [];
+  return t2sView.rows.length >= 2 ? t2sView.rows : [];
+}
+
+function noteTipQuestion({ spoken = false } = {}) {
+  clearTimeout(tipTimer);
+  // The conversation has moved on: a tip about the previous answer goes with it.
+  if (appMessageShown?.id.startsWith("tip-")) closeAppMessage("next_question");
+  if (tipListOnScreen().length) learnTip("follow-up");
+  if (spoken) learnTip("voice");
+  else tipConversation.typed += 1;
+  tipConversation.questions += 1;
+}
+
+function noteTipSearch(upstream) {
+  const entity = String(upstream?.result_entity || "");
+  tipConversation.entities.push(entity);
+  if (text2SqlChipOptions(upstream).length) tipConversation.views += 1;
+  const extracted = Object.keys(upstream?.entity_extraction || {});
+  if (["award", "nomination"].includes(entity) || extracted.some((key) => /^(award|nomination)/i.test(key))) learnTip("awards");
+}
+
+// The agent has finished a sentence. The tip waits for the silence that follows the answer.
+function noteTipAnswer() {
+  if (tipConversation.considered === tipConversation.questions) return;
+  clearTimeout(tipTimer);
+  const giveUpAt = Date.now() + TIP_GIVE_UP_MS;
+  const consider = () => {
+    if (!tipMomentIsQuiet()) {
+      if (Date.now() < giveUpAt) tipTimer = window.setTimeout(consider, 1000);
+      return;
+    }
+    tipConversation.considered = tipConversation.questions;
+    offerTip();
+  };
+  tipTimer = window.setTimeout(consider, TIP_QUIET_MS);
+}
+
+function tipMomentIsQuiet() {
+  return !liveBackendBusy() && !liveAgentSpeaking() && !liveInputTranscript && !textChatInFlight
+    && !personaSwitchPending && !questionInput.value.trim();
+}
+
+function tipCandidates(french) {
+  const rows = tipListOnScreen();
+  const view = rows.length ? t2sView : null;
+  const chips = t2sView?.body?.isConnected && !resultsPanel.hidden ? t2sView.chips : [];
+  const otherView = TIP_VIEW_ORDER.find((rep) => chips.includes(rep) && rep !== t2sView.rep);
+  const first = rows[0]?.data || rows[0];
+  const ask = (question) => ({ label: question, asks: true, run: () => runShowcaseQuestion(question) });
+  const say = (fr, en) => (french ? fr : en);
+  return [
+    {
+      name: "follow-up",
+      when: Boolean(view),
+      title: say("Continuez sur cette liste", "Keep going from this list"),
+      text: say("Je garde le fil : posez la question suivante sans tout répéter.",
+        "I keep track: ask the next question without repeating everything."),
+      action: ask(say("Et lequel est le plus ancien ?", "And which one is the oldest?")),
+    },
+    {
+      name: "card",
+      when: Boolean(view && [...T2S_GRID_REPRESENTATIONS, "cover-flow"].includes(view.rep) && detailRequestFromRecord(first)),
+      title: say("Chaque affiche s'ouvre", "Every poster opens"),
+      text: say("Touchez-la pour voir la fiche, ou demandez-la à voix haute.", "Tap it for the full page, or ask for it out loud."),
+      action: { label: say("Ouvrir la première", "Open the first one"), run: () => showRecordDetail(first).catch((error) => log("tip card error", error.message)) },
+    },
+    {
+      name: "view",
+      when: Boolean(otherView) && tipConversation.views >= 2,
+      title: say("Ce résultat existe sous d'autres formes", "This result has other forms"),
+      text: say("Choisissez-en une avec les boutons au-dessus, ou demandez-la-moi.",
+        "Pick one with the buttons above it, or just ask me for it."),
+      action: {
+        label: text2SqlRepresentationLabel(otherView, french ? "fr" : "en"),
+        run: () => { learnTip("view"); switchText2SqlRepresentation(otherView); },
+      },
+    },
+    {
+      name: "awards",
+      when: tipConversation.questions >= 3 && tipConversation.entities.length > 0
+        && tipConversation.entities.every((entity) => ["movie", "serie", "person"].includes(entity)),
+      title: say("Je connais aussi les récompenses", "I know the awards too"),
+      text: say("Palmes, Oscars, César : demandez qui les a gagnés.", "Palme d'Or, Oscars, César: ask who won them."),
+      action: ask(say("Quels films ont gagné la Palme d'or ?", "Which films won the Palme d'Or?")),
+    },
+    {
+      name: "voice",
+      when: tipConversation.typed >= 3 && !(sessionRunning && userMicrophoneOpen) && !realtimeUnavailableReason(),
+      title: say("Vous pouvez aussi me parler", "You can also talk to me"),
+      text: say("Posez vos questions à voix haute, et interrompez-moi quand vous voulez.",
+        "Ask your questions out loud, and interrupt me whenever you like."),
+      action: {
+        label: say("Ouvrir le micro", "Open the microphone"),
+        run: () => { if (!(sessionRunning && userMicrophoneOpen)) toggleMicrophone(); },
+      },
+    },
+  ];
+}
+
+function offerTip() {
+  if (!tipsEnabled() || tipConversation.shown >= TIP_MAX_PER_CONVERSATION) return;
+  const french = activeUiLanguage === "fr";
+  const seen = appMessagesSeenOnDevice();
+  const tip = tipCandidates(french).find(({ name, when }) => when && !tipsLearned.has(name)
+    && !seen.includes(`tip-${name}`) && !appMessagesSeen.has(`tip-${name}`));
+  if (!tip) return;
+  // In the demo a question is paid by the visitor: the button says so, as the welcome does.
+  const usd = (spokenQuestionUsd ?? WELCOME_SPOKEN_QUESTION_USD).toFixed(2);
+  const price = !BYOK_REQUIRED || !tip.action.asks ? ""
+    : french ? ` Environ ${usd.replace(".", ",")} $ sur votre clé.` : ` About $${usd} on your key.`;
+  const question = tipConversation.questions;
+  enqueueAppMessage({
+    id: `tip-${tip.name}`,
+    priority: APP_MESSAGE_PRIORITY.tip,
+    lang: french ? "fr" : "en",
+    title: tip.title,
+    text: tip.text + price,
+    dismissLabel: french ? "Non merci" : "No thanks",
+    oncePer: "device",
+    expiresMs: 10000,
+    // It speaks of the answer on screen: not after the next question, nor over a voice.
+    isEligible: () => tipsEnabled() && tipConversation.questions === question && tipMomentIsQuiet(),
+    actions: [{ id: tip.name, label: tip.action.label, run: tip.action.run }],
+    onClosed: noteTipClosed,
+  });
+}
+
+function noteTipClosed(reason) {
+  tipConversation.shown += 1;
+  if (reason === "action") tipStorage(TIP_REFUSALS_STORAGE_KEY, "0");
+  if (reason !== "dismissed") return;
+  const refusals = Number(tipStorage(TIP_REFUSALS_STORAGE_KEY) || 0) + 1;
+  tipStorage(TIP_REFUSALS_STORAGE_KEY, String(refusals));
+  if (refusals >= TIP_MAX_REFUSALS) setTipsEnabled(false);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -15472,6 +15687,7 @@ async function sendTextMessage() {
     return;
   }
   considerPersonaOffer(text);
+  noteTipQuestion();
   if (canSendTypedRealtimeTurn() && text) {
     questionInput.value = "";
     syncQuestionInputUi();
@@ -19633,7 +19849,10 @@ function flushLiveInputTranscript({ allowLook = true } = {}) {
   clientLog("user_transcript", { transcript, source: "live", start_ms, end_ms, fragments });
   if (allowLook && !agentAboutIntent(transcript)) startArmedLookTurnFromTranscript(transcript);
   // allowLook is false when the session is closing: no moment to offer anything.
-  if (allowLook) considerPersonaOffer(transcript);
+  if (allowLook) {
+    considerPersonaOffer(transcript);
+    noteTipQuestion({ spoken: true });
+  }
   refreshLiveActivity();
 }
 
@@ -19655,6 +19874,7 @@ function flushLiveOutputTranscript() {
   }
   hidePersonaBadge();
   refreshLiveActivity();
+  if (transcript) noteTipAnswer();
 }
 
 // Live status and holding line (2026-12-23). GPT Live emits none of the Realtime events the
@@ -21155,6 +21375,7 @@ function startNewConversation() {
   manuallyStopped = true;
   clearPersonaSwitch();
   resetAppMessages();
+  resetTips();
   searchOnScreen = null;
   pendingRealtimeTextTurns = [];
   cancelIdleDictation("new conversation");
@@ -21200,6 +21421,7 @@ setupTaskModelSettings();
 setupCardFocusSetting();
 setupAppMessages();
 setupWelcome();
+setupTipsSetting();
 
 stopButton.addEventListener("click", () => {
   closeAppMenu();

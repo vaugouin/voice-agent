@@ -1241,6 +1241,7 @@ Any part of the page hands a message to `enqueueAppMessage()`:
 | `expiresMs` | How long it may wait before it is out of date (60 s by default). |
 | `durationMs` | How long it stays when nobody touches it (15 s by default). |
 | `isEligible` | Checked again right before showing; false drops the message. |
+| `onClosed(reason)` | Called after an action, a refusal or the clock has closed it. |
 | `open` | Draws the message itself instead of the box at the bottom (the welcome); it then calls `closeAppMessage()`. |
 
 Rules:
@@ -1258,6 +1259,23 @@ Rules:
 - Speaking the persona's own language again withdraws the offer.
 - On click: same choice as in Settings, without the recorded intro; the answer in progress stops, a search in flight is left to finish, the session reopens (about 2.5 s) and the results stay. The new voice answers the question that was interrupted, or says in one sentence that it is taking over. Log: `persona_switched`.
 - With no session running, the choice applies to the next one.
+
+### Tips for a newcomer (VOICE-AGENT-287)
+
+After an answer, about five seconds after the voice has stopped, one thing the app can do and this user has not done yet. One button does it. First match wins:
+
+| Tip | When | Button | Known, so never shown, once the user has |
+|---|---|---|---|
+| `tip-follow-up` | a list of films or series on screen | asks "And which one is the oldest?" | asked a question with a list on screen |
+| `tip-card` | the same, drawn as posters | opens the first poster | clicked a card |
+| `tip-view` | second result with view chips | switches to the most telling other form | clicked a chip or asked for a form |
+| `tip-awards` | three questions, all answered with films, series or persons | asks "Which films won the Palme d'Or?" | asked about an award |
+| `tip-voice` | three typed questions, microphone closed | opens the microphone | spoken a question |
+
+- One tip per answer, two per conversation, each once per device. Not while the agent works or speaks, nor while words are in the text field. The next question closes the tip on screen.
+- Language of the last question. In the demo, a button that asks a question states its cost on the visitor's key.
+- Two "No thanks" in a row switch the tips off; Settings, *Tips*, switches them on again. Closing by itself is not a refusal.
+- `localStorage`: `voiceAgent.tips`, `voiceAgent.tipsLearned`, `voiceAgent.tipRefusals`, and `voiceAgent.appMessagesSeen` for the tips already shown. Log: `app_message_*` with the tip's id, `tips_setting`.
 
 ### Microphone refused
 

@@ -6001,6 +6001,7 @@ HARNESS_LOG_EVENTS = frozenset({
     "app_message_shown",
     "app_message_action",
     "app_message_closed",
+    "tips_setting",
     "persona_switched",
     # 2026-12-24: the welcome of a first visit, step by step: where newcomers give up.
     "welcome_step",
