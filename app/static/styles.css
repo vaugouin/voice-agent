@@ -21,6 +21,9 @@
      far the caption steps up over it, so the two can never drift apart. */
   --personaBadgeSize: clamp(56px, 7.5vw, 96px);
   --personaBadgeInset: 22px;
+  /* Height taken by an app message at the bottom of the window (0 when there is none), written by
+     renderAppMessage(): the badge and the caption stand on top of the message. */
+  --appMessageLift: 0px;
   /* The badge's left edge lines up with the detail portrait's left edge: main padding (12) +
      panel border and padding (1 + 20) + .singleDetail border and padding (1 + 24) = 58px.
      Small screens, whose paddings differ, fall back to the corner inset (media queries below). */
@@ -519,7 +522,7 @@ button:disabled {
   position: fixed;
   left: 50%;
   right: auto;
-  bottom: 22px;
+  bottom: calc(22px + var(--appMessageLift));
   z-index: 1200;
   max-width: min(860px, calc(100vw - 32px));
   border-radius: 8px;
@@ -548,7 +551,7 @@ button:disabled {
 .personaBadge {
   position: fixed;
   left: var(--personaBadgeLeft);
-  bottom: var(--personaBadgeInset);
+  bottom: calc(var(--personaBadgeInset) + var(--appMessageLift));
   z-index: 1200;
   width: var(--personaBadgeSize);
   height: var(--personaBadgeSize);
@@ -585,8 +588,110 @@ button:disabled {
    (58px + 7.5vw) against the caption's left edge ((100vw - 860px) / 2): they part at ~1170px. */
 @media (max-width: 1199px) {
   body.personaBadgeVisible .subtitleOverlay {
-    bottom: calc(var(--personaBadgeInset) + var(--personaBadgeSize) + 12px);
+    bottom: calc(var(--personaBadgeInset) + var(--personaBadgeSize) + 12px + var(--appMessageLift));
   }
+}
+
+/* A message of the app to the user, with its actions (persona offer, later tips). It sits at the
+   bottom, does not cover the results with a veil and does not take the focus. Under the menu
+   (1290 and up) and the video window (1250). */
+.appMessage {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 1210;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px 18px;
+  width: max-content;
+  max-width: min(760px, calc(100vw - 24px));
+  padding: 14px 18px;
+  border: 1px solid var(--accent-primary);
+  border-radius: 12px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  box-shadow: 0 14px 34px rgb(0 0 0 / 55%);
+  transform: translateX(-50%);
+  animation: appMessageIn 220ms ease;
+}
+
+.appMessage[hidden] {
+  display: none;
+}
+
+@keyframes appMessageIn {
+  from { opacity: 0; transform: translate(-50%, 12px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .appMessage { animation: none; }
+}
+
+.appMessageText {
+  flex: 0 1 auto;
+  max-width: 300px;
+}
+
+.appMessageTitle {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.appMessageBody {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.appMessageActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.appMessageActions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border: 1px solid var(--accent-primary);
+  border-radius: 999px;
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.appMessageActions button.hasImage {
+  padding: 4px 16px 4px 4px;
+}
+
+.appMessageActions button img {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #f2efe6;
+}
+
+.appMessageActions button.appMessageDismiss {
+  border-color: transparent;
+  color: var(--text-secondary);
+  background: transparent;
+}
+
+.appMessageActions button:hover,
+.appMessageActions button:focus-visible {
+  outline: 2px solid var(--accent-secondary);
 }
 
 .userSubtitleOverlay {

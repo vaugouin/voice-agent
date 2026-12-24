@@ -573,6 +573,7 @@ class Soul(NamedTuple):
     voice: str
     prose: str
     owner_only: bool = False
+    language: str = "en"
 
 
 def _split_soul_file(raw: str) -> tuple[dict[str, str], str]:
@@ -628,6 +629,9 @@ def _read_soul(path: Path, slug: str) -> Soul | None:
         voice=meta.get("voice", "").strip().lower(),
         prose=prose,
         owner_only=meta.get("visibility", "").strip().lower() == "owner",
+        # The language this character speaks by default; the page offers a persona of the caller's
+        # own language. SOUL.md declares none (its bytes are pinned by a test), hence "en".
+        language=meta.get("language", "").strip().lower() or "en",
     )
 
 
@@ -3698,6 +3702,7 @@ async def list_souls() -> dict[str, Any]:
                 "slug": soul.slug,
                 "label": soul.label,
                 "brevity": soul.brevity,
+                "language": soul.language,
                 # The voice the character declares, and the avatar a client can display for it.
                 # Empty voice = this persona defers to AGENT_VOICE; empty avatar = no portrait
                 # shipped for this slug, so a client knows not to request a 404.
@@ -5990,6 +5995,12 @@ HARNESS_LOG_EVENTS = frozenset({
     # 2026-12-23: the Settings toggle for card pointing, off by default (each pointer is a paid
     # backend round on GPT Live); without it a log cannot say why a session had no card marks.
     "card_focus_setting",
+    # 2026-12-24: the messages the app shows the user (persona offer, later tips). Which one was
+    # shown, what was clicked, and how it closed: the only way to tell a useful one from noise.
+    "app_message_shown",
+    "app_message_action",
+    "app_message_closed",
+    "persona_switched",
     # 2026-12-23: OpenAI refused the GPT Live session for this account (403/404). The only
     # evidence of whether Live is open to every visitor's account.
     "live_session_refused",

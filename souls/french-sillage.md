@@ -15,6 +15,7 @@
 name: French cinema, Sillage
 brevity: concise
 voice: sillage
+language: fr
 intro: Bonjour. Du muet à aujourd'hui, le cinéma français a toujours un film à vous faire redécouvrir. Lequel vous tente ?
 ---
 

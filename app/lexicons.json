@@ -170,6 +170,9 @@
     "qui est",
     "reponds en francais"
   ],
+  "_comment_conversation_words": "Words that show which language a person is SPEAKING, as opposed to the language of a film title they quote. Read by utteranceLanguage() in app.js: two different ones are needed, one of them among the first four words. Leave out words both languages share (film, films, me) and articles or prepositions, which titles are full of.",
+  "conversation_words_en": ["about", "actors", "any", "are", "best", "can", "could", "did", "directed", "do", "does", "find", "give", "has", "have", "hello", "how", "is", "know", "like", "list", "looking", "made", "make", "many", "movie", "movies", "oldest", "played", "please", "recommend", "see", "should", "show", "starring", "stars", "tell", "want", "was", "watch", "were", "what", "when", "where", "which", "who", "whose", "why", "won", "would"],
+  "conversation_words_fr": ["aimerais", "ancien", "ancienne", "avez", "bonjour", "cherche", "combien", "comment", "connais", "dirige", "dis", "donne", "donnez", "est", "etait", "existe", "fais", "faut", "je", "joue", "lequel", "laquelle", "lesquels", "lesquelles", "moi", "montre", "montrez", "ou", "parle", "parlez", "peux", "pourquoi", "pouvez", "pourrais", "quand", "que", "quel", "quelle", "quelles", "quels", "qui", "quoi", "raconte", "realise", "realisee", "realisees", "realises", "recommande", "sont", "tourne", "tournes", "trouve", "veux", "voir", "voudrais", "vous"],
   "intent_stopwords": [
     "about",
     "cette",

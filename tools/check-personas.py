@@ -120,7 +120,9 @@ def contracts(module, root, baseline):
               f"{slug}: French-language search scope only for the two specialists")
     for slug, voice in (("french-brise", "brise"), ("french-sillage", "sillage")):
         check(module.resolve_soul(slug).voice == voice and voice in module.SUPPORTED_VOICES, f"{slug} speaks {voice}")
+        check(module.resolve_soul(slug).language == "fr", f"{slug} is offered to French speakers")
         check("speak french by default" in module.resolve_soul(slug).prose.lower(), f"{slug} speaks French by default")
+    check(all(module.resolve_soul(slug).language == "en" for slug in ("default", "video-store", "scholar", "chatterbox")), "the four others are English personas")
     expected_ranges = {"video-store": {"voice": "three to five", "text": "three to five", "brief": "three to five", "deep": "six to nine"}, "scholar": {"voice": "four to seven", "text": "four to seven", "brief": "four to seven", "deep": "eight to twelve"}, "chatterbox": {"voice": "twelve to eighteen", "text": "twelve to eighteen", "brief": "eight to twelve", "deep": "sixteen to twenty-four"}}
     expected_ranges |= {slug: dict(expected_ranges["video-store"]) for slug in ("french-brise", "french-sillage")}
     forbidden = ["Default to concise answers.", "return to concise answers", "respond in a short spoken summary by default", "then stop."]

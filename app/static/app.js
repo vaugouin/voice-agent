@@ -30,6 +30,7 @@ const shortcutToastLabel = document.querySelector("#shortcutToastLabel");
 const appMenuButton = document.querySelector("#appMenuButton");
 const appMenuBackdrop = document.querySelector("#appMenuBackdrop");
 const appMenuDrawer = document.querySelector("#appMenuDrawer");
+const appMessageElement = document.querySelector("#appMessage");
 const appMenuTitle = document.querySelector("#appMenuTitle");
 const appMenuBackButton = document.querySelector("#appMenuBackButton");
 const appMenuCloseButton = document.querySelector("#appMenuCloseButton");
@@ -13668,6 +13669,7 @@ async function loadActivePersona() {
     const match =
       souls.find((soul) => soul.slug === wanted) ||
       souls.find((soul) => soul.slug === body.default);
+    personaServerDefault = body.default || "default";
     renderPersonaPicker(souls, match ? match.slug : "");
     if (!match || !match.avatar) {
       return;
@@ -13735,16 +13737,23 @@ function renderPersonaPicker(souls, activeSlug) {
   personaSetting.hidden = false;
 }
 
+// Shared by the picker and by the persona offer: the choice is saved and shown the same way.
+function applyPersonaChoice(persona) {
+  rememberPersonaOfLanguage(activePersona);
+  rememberPersonaOfLanguage(persona);
+  storeSoulPreference(persona.slug);
+  setActivePersona(persona);
+  for (const button of personaPicker.querySelectorAll(".personaChoice")) {
+    button.setAttribute("aria-checked", button.dataset.soul === persona.slug ? "true" : "false");
+  }
+}
+
 function choosePersona(slug) {
   const persona = personaCatalog.find((soul) => soul.slug === slug);
   if (!persona) {
     return;
   }
-  storeSoulPreference(slug);
-  setActivePersona(persona);
-  for (const button of personaPicker.querySelectorAll(".personaChoice")) {
-    button.setAttribute("aria-checked", button.dataset.soul === slug ? "true" : "false");
-  }
+  applyPersonaChoice(persona);
   if (personaPickerHint) {
     personaPickerHint.textContent = sessionRunning
       ? `${personaDisplayName(persona)} answers from your next session.`
@@ -13765,6 +13774,403 @@ function playPersonaIntro(persona) {
   }
   personaIntroAudio = new Audio(appUrl(persona.intro_audio));
   personaIntroAudio.play().catch((error) => log("persona intro unavailable", error.message));
+}
+
+// ---------------------------------------------------------------------------------------
+// App messages (2026-12-24): what the app has to tell the user, with a call to action. Any part
+// of the page hands one to enqueueAppMessage(); they are shown one at a time, highest priority
+// first, at the bottom of the window, without stopping the conversation. The persona offer below
+// is the first user; tips for someone discovering the app are meant to come next.
+//
+// A message: {
+//   id          stable name, also its key for "already shown" and in the log
+//   priority    one of APP_MESSAGE_PRIORITY (a strictly higher one takes the place of the one on
+//               screen, which goes back in the queue)
+//   lang, title, text, dismissLabel
+//   actions     [{ id, label, image?, run() }], one button each
+//   oncePer     "conversation" (default) or "device"
+//   expiresMs   how long it may wait in the queue before it is out of date
+//   durationMs  how long it stays on screen when nobody touches it
+//   isEligible  checked again right before showing; false drops the message
+// }
+// ---------------------------------------------------------------------------------------
+const APP_MESSAGE_PRIORITY = { notice: 100, recommendation: 50, tip: 10 };
+const APP_MESSAGE_DURATION_MS = 15000;
+const APP_MESSAGE_RESUME_MS = 5000;  // left on screen once the pointer or the focus has gone
+const APP_MESSAGE_GAP_MS = 2000;     // pause between two messages
+const APP_MESSAGE_RETRY_MS = 1000;   // something else owns the screen: look again
+const APP_MESSAGE_EXPIRES_MS = 60000;
+const APP_MESSAGE_STORAGE_KEY = "voiceAgent.appMessagesSeen";
+let appMessageQueue = [];
+let appMessageShown = null;
+let appMessageCloseTimer = null;
+let appMessagePumpTimer = null;
+let appMessageNextAt = 0;
+let appMessageSerial = 0;
+const appMessagesSeen = new Set();  // ids closed in this conversation
+
+function appMessagesSeenOnDevice() {
+  try {
+    const ids = JSON.parse(window.localStorage.getItem(APP_MESSAGE_STORAGE_KEY) || "[]");
+    return Array.isArray(ids) ? ids : [];
+  } catch (_error) {
+    return [];
+  }
+}
+
+function enqueueAppMessage(message) {
+  if (appMessageShown?.id === message.id || appMessagesSeen.has(message.id)
+    || (message.oncePer === "device" && appMessagesSeenOnDevice().includes(message.id))) {
+    return false;
+  }
+  appMessageQueue = appMessageQueue.filter((queued) => queued.id !== message.id);
+  appMessageQueue.push({
+    ...message,
+    serial: ++appMessageSerial,
+    expiresAt: Date.now() + (message.expiresMs ?? APP_MESSAGE_EXPIRES_MS),
+  });
+  pumpAppMessages();
+  return true;
+}
+
+function pumpAppMessages() {
+  clearTimeout(appMessagePumpTimer);
+  const now = Date.now();
+  appMessageQueue = appMessageQueue
+    .filter((message) => message.expiresAt > now && (!message.isEligible || message.isEligible()))
+    .sort((a, b) => b.priority - a.priority || a.serial - b.serial);
+  const next = appMessageQueue[0];
+  // Nothing waiting, or nothing more important than what is on screen: closing it pumps again.
+  if (!next || (appMessageShown && next.priority <= appMessageShown.priority)) {
+    return;
+  }
+  if (appMessageSurfaceBusy() || (!appMessageShown && now < appMessageNextAt)) {
+    appMessagePumpTimer = window.setTimeout(pumpAppMessages, APP_MESSAGE_RETRY_MS);
+    return;
+  }
+  appMessageQueue.shift();
+  if (appMessageShown) appMessageQueue.push(appMessageShown);
+  appMessageShown = next;
+  renderAppMessage(next);
+  armAppMessageClose(next.durationMs ?? APP_MESSAGE_DURATION_MS);
+  clientLog("app_message_shown", { id: next.id, priority: next.priority });
+}
+
+function armAppMessageClose(delayMs) {
+  clearTimeout(appMessageCloseTimer);
+  appMessageCloseTimer = window.setTimeout(() => closeAppMessage("timeout"), delayMs);
+}
+
+// Closed by an action, a refusal or the clock: in all three cases the user has had the message.
+function closeAppMessage(reason) {
+  const message = appMessageShown;
+  if (!message) return;
+  clearTimeout(appMessageCloseTimer);
+  appMessageShown = null;
+  appMessagesSeen.add(message.id);
+  if (message.oncePer === "device") {
+    try {
+      window.localStorage.setItem(APP_MESSAGE_STORAGE_KEY,
+        JSON.stringify([...new Set([...appMessagesSeenOnDevice(), message.id])]));
+    } catch (_error) {
+      // Blocked storage: the message may come back on the next page load.
+    }
+  }
+  hideAppMessage();
+  clientLog("app_message_closed", { id: message.id, reason });
+  appMessageNextAt = Date.now() + APP_MESSAGE_GAP_MS;
+  pumpAppMessages();
+}
+
+// The reason for the message has gone: taken away without counting as seen.
+function withdrawAppMessage(id) {
+  appMessageQueue = appMessageQueue.filter((message) => message.id !== id);
+  if (appMessageShown?.id !== id) return;
+  clearTimeout(appMessageCloseTimer);
+  appMessageShown = null;
+  hideAppMessage();
+  clientLog("app_message_closed", { id, reason: "withdrawn" });
+  pumpAppMessages();
+}
+
+function resetAppMessages() {
+  clearTimeout(appMessageCloseTimer);
+  clearTimeout(appMessagePumpTimer);
+  appMessageQueue = [];
+  appMessageShown = null;
+  appMessageNextAt = 0;
+  appMessagesSeen.clear();
+  hideAppMessage();
+}
+
+// End of the message queue; the drawing of a message follows.
+
+// Another surface owns the screen or the user's attention.
+function appMessageSurfaceBusy() {
+  return !appMessageElement || videoModalOpen || isFullscreenImageViewerOpen() || isLookPreviewOpen()
+    || isLaunchSplashActive() || Boolean(appMenuDrawer && !appMenuDrawer.hidden)
+    || Boolean(openAIKeyDialog?.open) || document.body.classList.contains("cinemaMode");
+}
+
+function hideAppMessage() {
+  if (!appMessageElement) return;
+  appMessageElement.hidden = true;
+  appMessageElement.replaceChildren();
+  document.documentElement.style.removeProperty("--appMessageLift");
+}
+
+function measureAppMessage() {
+  if (!appMessageElement || appMessageElement.hidden) return;
+  document.documentElement.style.setProperty("--appMessageLift", `${appMessageElement.offsetHeight + 12}px`);
+}
+
+function renderAppMessage(message) {
+  const text = document.createElement("div");
+  text.className = "appMessageText";
+  const title = document.createElement("p");
+  title.className = "appMessageTitle";
+  title.textContent = message.title;
+  text.append(title);
+  if (message.text) {
+    const body = document.createElement("p");
+    body.className = "appMessageBody";
+    body.textContent = message.text;
+    text.append(body);
+  }
+  const actions = document.createElement("div");
+  actions.className = "appMessageActions";
+  for (const action of message.actions || []) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.action = action.id;
+    if (action.image) {
+      button.className = "hasImage";
+      const image = document.createElement("img");
+      image.src = action.image;
+      image.alt = "";
+      button.append(image);
+    }
+    button.append(action.label);
+    button.addEventListener("click", () => {
+      clientLog("app_message_action", { id: message.id, action: action.id });
+      closeAppMessage("action");
+      action.run();
+    });
+    actions.append(button);
+  }
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "appMessageDismiss";
+  dismiss.textContent = message.dismissLabel || "No thanks";
+  dismiss.addEventListener("click", () => closeAppMessage("dismissed"));
+  actions.append(dismiss);
+  appMessageElement.lang = message.lang || "en";
+  appMessageElement.setAttribute("aria-label", message.title);
+  appMessageElement.replaceChildren(text, actions);
+  appMessageElement.hidden = false;
+  measureAppMessage();
+}
+
+function setupAppMessages() {
+  if (!appMessageElement) return;
+  // The clock stops while the user is on the message: it must not vanish under the pointer.
+  for (const type of ["pointerenter", "focusin"]) {
+    appMessageElement.addEventListener(type, () => clearTimeout(appMessageCloseTimer));
+  }
+  for (const type of ["pointerleave", "focusout"]) {
+    appMessageElement.addEventListener(type, () => {
+      if (appMessageShown) armAppMessageClose(APP_MESSAGE_RESUME_MS);
+    });
+  }
+  window.addEventListener("resize", measureAppMessage);
+}
+
+// ---------------------------------------------------------------------------------------
+// Persona offer (VOICE-AGENT-286): someone who speaks French to an English persona, or the
+// reverse, is offered the personas of their language, one click away. A Live session keeps the
+// voice it was opened with, so the switch reopens it, and carries the exchanges over.
+// ---------------------------------------------------------------------------------------
+const LAST_PERSONA_STORAGE_KEY = "voiceAgent.lastPersona.";  // + language
+const PERSONA_SWITCH_TOOL_WAIT_MS = 20000;
+let personaServerDefault = "default";
+let personaSwitchPending = null;
+let personaSwitchTimer = null;
+let personaHandover = null;
+
+// "fr", "en", or null when the words do not say. detectUiLanguageFromText() cannot serve here: its
+// "en" only means "no French found", and "Tell me about Le Fabuleux Destin d'Amelie Poulain" is
+// French to it, because of the title. What counts is how the person talks: two different words of
+// the conversation, one of them in the first four, where a quoted title rarely stands.
+function utteranceLanguage(text) {
+  const words = foldLanguageText(text).match(/[a-z]+/g) || [];
+  if (words.length < 4) return null;
+  const evidence = (list) => {
+    const known = new Set(list || []);
+    return {
+      total: new Set(words.filter((word) => known.has(word))).size,
+      opening: words.slice(0, 4).filter((word) => known.has(word)).length,
+    };
+  };
+  const french = evidence(LEXICONS.conversation_words_fr);
+  const english = evidence(LEXICONS.conversation_words_en);
+  if (french.total >= 2 && french.opening > english.opening) return "fr";
+  if (english.total >= 2 && english.opening > french.opening) return "en";
+  return null;
+}
+
+// Who is talking now: a running session keeps its persona even after a new choice in Settings.
+function conversationPersona() {
+  return (sessionRunning && liveSessionReady && personaCatalog.find((soul) => soul.slug === realtimeSessionSoul))
+    || activePersona;
+}
+
+// Two at most: all of them when there are two, else the last one used on this device and the default.
+function personasToOffer(language) {
+  const candidates = personaCatalog.filter((soul) => soul.language === language);
+  if (candidates.length <= 2) return candidates;
+  let last = null;
+  try {
+    last = window.localStorage.getItem(LAST_PERSONA_STORAGE_KEY + language);
+  } catch (_error) {
+    // Blocked storage: the default alone.
+  }
+  const slugs = [...new Set([last, personaServerDefault, "default"])];
+  return slugs.map((slug) => candidates.find((soul) => soul.slug === slug)).filter(Boolean).slice(0, 2);
+}
+
+function rememberPersonaOfLanguage(persona) {
+  if (!persona?.language) return;
+  try {
+    window.localStorage.setItem(LAST_PERSONA_STORAGE_KEY + persona.language, persona.slug);
+  } catch (_error) {
+    // Only used to order the offer.
+  }
+}
+
+function considerPersonaOffer(text) {
+  const language = utteranceLanguage(text);
+  const current = conversationPersona();
+  if (!language || !current?.language) return;
+  if (language === current.language) {
+    // Back to the persona's own language: the offer has lost its reason.
+    withdrawAppMessage(`persona-offer-${language === "fr" ? "en" : "fr"}`);
+    return;
+  }
+  const personas = personasToOffer(language);
+  if (!personas.length) return;
+  const french = language === "fr";
+  enqueueAppMessage({
+    id: `persona-offer-${language}`,
+    priority: APP_MESSAGE_PRIORITY.recommendation,
+    lang: language,
+    title: french ? "Continuer en français ?" : "Continue in English?",
+    text: french
+      ? "Avec une voix française, spécialiste du cinéma français."
+      : "With an English-speaking voice.",
+    dismissLabel: french ? "Non merci" : "No thanks",
+    isEligible: () => conversationPersona()?.language !== language,
+    actions: personas.map((persona) => ({
+      id: persona.slug,
+      // "French cinema, Brise" in Settings; here the title already says French.
+      label: personaDisplayName(persona).split(",").pop().trim(),
+      image: appUrl(persona.avatar),
+      run: () => switchConversationPersona(persona),
+    })),
+  });
+}
+
+function switchConversationPersona(persona) {
+  const from = conversationPersona();
+  applyPersonaChoice(persona);
+  activeUiLanguage = persona.language;
+  clientLog("persona_switched", { from: from?.slug || "", to: persona.slug, session_running: sessionRunning });
+  // No session: the next one opens with the new persona.
+  if (!sessionRunning || manuallyStopped) return;
+  personaSwitchPending = { persona, since: Date.now(), reopened: false };
+  setStatus(persona.language === "fr" ? "Changement de voix" : "Switching voice", "live");
+  advancePersonaSwitch();
+}
+
+function advancePersonaSwitch() {
+  clearTimeout(personaSwitchTimer);
+  const pending = personaSwitchPending;
+  if (!pending) return;
+  if (!sessionRunning || manuallyStopped) {
+    personaSwitchPending = null;
+    return;
+  }
+  // A session still opening is left to finish: closing its peer under start() makes start() fail,
+  // and its error handler would then tear down the new session. session.started calls back here.
+  if (!liveSessionReady) return;
+  // A search in flight belongs to the old session: its answer would reach a session that never
+  // asked for it. Let it land first, it is also what the new persona will talk about.
+  if (toolCallsInFlight > 0 && Date.now() - pending.since < PERSONA_SWITCH_TOOL_WAIT_MS) {
+    personaSwitchTimer = window.setTimeout(advancePersonaSwitch, 250);
+    return;
+  }
+  pending.reopened = true;
+  const busy = liveBackendBusy();
+  const typed = liveTypedTurnPending;
+  clearReconnectTimer();
+  pendingReconnectResume = null;
+  cleanupConnection();
+  const lastSpoken = retainedContext.filter((item) => item.type !== "tool").pop();
+  personaHandover = {
+    language: pending.persona.language,
+    question: busy || lastSpoken?.type === "user" ? lastUserTranscript : "",
+    typed,
+  };
+  start({ reconnecting: true, textOnly: !userMicrophoneOpen }).catch((error) => {
+    clientLog("reconnect_failed", { name: error.name, message: error.message }, "error");
+    clearPersonaSwitch();
+    cleanupConnection();
+    setStatus("Disconnected", "error");
+    setSessionRunning(false);
+  });
+}
+
+function clearPersonaSwitch() {
+  clearTimeout(personaSwitchTimer);
+  personaSwitchPending = null;
+  personaHandover = null;
+}
+
+// First words of the new persona, once the past exchanges are in its context: the answer it was
+// switched in the middle of, or one sentence to say it has taken over.
+function deliverPersonaHandover() {
+  const { language, question, typed } = personaHandover;
+  personaHandover = null;
+  const name = language === "fr" ? "French" : "English";
+  if (question) {
+    liveTypedTurnPending = typed;
+    // Without this the voice goes on in the language of the exchanges it has just been given:
+    // an English persona taking over from a French one opened with "J'ouvre l'oeil".
+    sendEvent({
+      type: "session.thinking.append",
+      delegation_id: null,
+      event_id: `persona_language_${Date.now()}`,
+      content: `The caller now speaks ${name} and has just chosen you for that. From here on, say everything in ${name}, `
+        + "including short remarks while a search runs.",
+    });
+    sendEvent({
+      type: "response.item.create",
+      item: {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: `Answer in ${name} my last request: ${question}\n`
+          + "If the retained tool results above already answer it, use them without searching again: they are on screen." }],
+      },
+    });
+    sendEvent({ type: "response.create" });
+    return;
+  }
+  sendEvent({
+    type: "session.commentary.append",
+    delegation_id: null,
+    event_id: `persona_handover_${Date.now()}`,
+    content: `The caller has just chosen you to continue this conversation in ${name}. Say in ${name}, in one short `
+      + "sentence, that you are taking over, then wait. Do not repeat the previous answer and do not start any task.",
+  });
 }
 
 function showPersonaBadge() {
@@ -14686,6 +15092,7 @@ async function sendTextMessage() {
     await sendLookVoiceTurn(activeLookImageRef(), lookAttachedImage);
     return;
   }
+  considerPersonaOffer(text);
   if (canSendTypedRealtimeTurn() && text) {
     questionInput.value = "";
     syncQuestionInputUi();
@@ -18844,6 +19251,8 @@ function flushLiveInputTranscript({ allowLook = true } = {}) {
   addRetainedContext({ type: "user", text: transcript });
   clientLog("user_transcript", { transcript, source: "live", start_ms, end_ms, fragments });
   if (allowLook && !agentAboutIntent(transcript)) startArmedLookTurnFromTranscript(transcript);
+  // allowLook is false when the session is closing: no moment to offer anything.
+  if (allowLook) considerPersonaOffer(transcript);
   refreshLiveActivity();
 }
 
@@ -19022,12 +19431,24 @@ async function handleServerEvent(event) {
       speech_eagerness: event.session?.speech_eagerness || null,
       delegation_type: event.session?.delegation?.type || null,
     });
+    // The persona was changed while this session was opening with the old one. The questions typed
+    // meanwhile stay queued for the next session.
+    if (personaSwitchPending && !personaSwitchPending.reopened && realtimeSessionSoul !== personaSwitchPending.persona.slug) {
+      advancePersonaSwitch();
+      return;
+    }
+    personaSwitchPending = null;
     setStatus("Connected", "live");
     seedRetainedContext("new Live session");
     const queued = pendingRealtimeTextTurns.splice(0);
     for (const [index, text] of queued.entries()) {
       addRetainedContext({ type: "user", text });
       sendTypedRealtimeTurn(text, { createResponse: index === queued.length - 1 });
+    }
+    if (personaHandover) {
+      pendingReconnectResume = null;
+      if (queued.length) personaHandover = null;
+      else deliverPersonaHandover();
     }
     if (pendingReconnectResume) resumeDroppedAnswer();
     return;
@@ -19646,6 +20067,7 @@ async function start({ reconnecting = false, textOnly = false } = {}) {
 
 function stop() {
   manuallyStopped = true;
+  clearPersonaSwitch();
   pendingRealtimeTextTurns = [];
   cancelIdleDictation("stop");
   // VOICE-AGENT-180: there is no session left to hold open or to heal. Dropped rather than
@@ -20350,6 +20772,8 @@ function clearConversationUi() {
 
 function startNewConversation() {
   manuallyStopped = true;
+  clearPersonaSwitch();
+  resetAppMessages();
   searchOnScreen = null;
   pendingRealtimeTextTurns = [];
   cancelIdleDictation("new conversation");
@@ -20393,6 +20817,7 @@ migrateStoredOpenAIKey();  // 1.19.0: a key left in browser storage moves into t
 setupTaskSpeedSettings();
 setupTaskModelSettings();
 setupCardFocusSetting();
+setupAppMessages();
 
 stopButton.addEventListener("click", () => {
   closeAppMenu();

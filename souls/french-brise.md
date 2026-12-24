@@ -15,6 +15,7 @@
 name: French cinema, Brise
 brevity: concise
 voice: brise
+language: fr
 intro: Bonsoir, et bienvenue au ciné-club. Ce soir, on parle cinéma français. Par quel film voulez-vous commencer ?
 ---
 

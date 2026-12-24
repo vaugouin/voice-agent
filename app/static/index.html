@@ -162,6 +162,11 @@
     <div id="personaBadge" class="personaBadge" hidden aria-hidden="true">
       <img id="personaBadgeImage" alt="" decoding="async" />
     </div>
+    <!-- Messages the app shows the user, with one-click actions (persona offer, later tips): one at
+         a time, filled by renderAppMessage() in app.js. Outside <main> like the badge above, since
+         the compact results mode hides the header. A polite live region, never a dialog: it does
+         not take the focus and the conversation goes on behind it. -->
+    <div id="appMessage" class="appMessage" role="region" aria-live="polite" hidden></div>
     <!-- VOICE-AGENT-184: the drop veil. The drop target is the window, not the question box: a
          one-line strip at the bottom of a screen filled with cards is a precision target no chat
          application asks for, so a picture is accepted anywhere and this is what says so. It is

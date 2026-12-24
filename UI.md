@@ -1225,6 +1225,39 @@ Why this way round (regression fixed 2026-07-25): the first implementation did t
 
 Verified in a browser at 1440x900, 1180x900, 932x430 and 393x852, with and without a ten-line caption: the disc stays circular in the bottom-left corner at every size (96px desktop, 87px iPad, 56px phone, 40px short landscape), and never intersects the caption.
 
+## App Messages
+
+`#appMessage`, 2.1.0. What the app has to tell the user, with one-click actions. One message at a time, at the bottom of the window, outside `main`. It has no veil, never takes the focus and does not stop the conversation. The persona badge and the caption step up above it (`--appMessageLift`, the measured height of the message).
+
+Any part of the page hands a message to `enqueueAppMessage()`:
+
+| Field | Role |
+|---|---|
+| `id` | Stable name: key for "already shown", and name in the log. |
+| `priority` | `APP_MESSAGE_PRIORITY`: `notice` 100, `recommendation` 50, `tip` 10. |
+| `lang`, `title`, `text`, `dismissLabel` | The words, in the language of the message (the only part of the interface that is not English by rule). |
+| `actions` | `[{ id, label, image, run }]`, one button each. A refusal button is always added. |
+| `oncePer` | `conversation` (default) or `device` (`localStorage`, `voiceAgent.appMessagesSeen`). |
+| `expiresMs` | How long it may wait before it is out of date (60 s by default). |
+| `durationMs` | How long it stays when nobody touches it (15 s by default). |
+| `isEligible` | Checked again right before showing; false drops the message. |
+
+Rules:
+
+- Highest priority first; at equal priority, first come, first served; 2 s between two messages. A strictly higher priority takes the place of the message on screen, which returns to the queue.
+- Nothing appears over the menu, a video, a fullscreen image, the photo preview, the key dialog, the launch splash or cinema mode: the message waits.
+- Closed by an action, a refusal or the clock, a message counts as seen. `withdrawAppMessage()` takes it away without counting it. The clock stops while the pointer or the focus is on it, then leaves 5 s.
+- New conversation empties the queue and forgets what was seen in the conversation.
+- Log: `app_message_shown`, `app_message_action`, `app_message_closed` (`action`, `dismissed`, `timeout`, `withdrawn`).
+
+### Persona offer (VOICE-AGENT-286)
+
+- Trigger: an utterance of at least four words, spoken or typed, in the other language than the persona's. `utteranceLanguage()` wants two different conversation words, one in the first four words, so "Who directed Les Quatre Cents Coups?" stays English and a title alone says nothing. A title that is itself a sentence ("Comment je me suis disputé") can still be taken for one.
+- French: "Continuer en français ?" with Brise and Sillage. English: "Continue in English?" with the last English persona used on this device (`voiceAgent.lastPersona.en`) and the default one.
+- Speaking the persona's own language again withdraws the offer.
+- On click: same choice as in Settings, without the recorded intro; the answer in progress stops, a search in flight is left to finish, the session reopens (about 2.5 s) and the results stay. The new voice answers the question that was interrupted, or says in one sentence that it is taking over. Log: `persona_switched`.
+- With no session running, the choice applies to the next one.
+
 ## History Buttons
 
 Elements:

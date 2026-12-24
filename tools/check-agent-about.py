@@ -178,6 +178,7 @@ function handleTypedRepresentationRequest(){return false;}
 function cancelTextChatOutput(){}
 function updateSessionButtons(){}
 function syncQuestionInputUi(){}
+function considerPersonaOffer(){}
 function detectUiLanguageFromText(){return "en";}
 function addRetainedContext(value){retained.push(value);}
 function setStatus(){}
