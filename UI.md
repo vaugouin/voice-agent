@@ -1234,13 +1234,14 @@ Any part of the page hands a message to `enqueueAppMessage()`:
 | Field | Role |
 |---|---|
 | `id` | Stable name: key for "already shown", and name in the log. |
-| `priority` | `APP_MESSAGE_PRIORITY`: `notice` 100, `recommendation` 50, `tip` 10. |
+| `priority` | `APP_MESSAGE_PRIORITY`: `welcome` 200, `notice` 100, `recommendation` 50, `tip` 10. |
 | `lang`, `title`, `text`, `dismissLabel` | The words, in the language of the message (the only part of the interface that is not English by rule). |
 | `actions` | `[{ id, label, image, run }]`, one button each. A refusal button is always added. |
 | `oncePer` | `conversation` (default) or `device` (`localStorage`, `voiceAgent.appMessagesSeen`). |
 | `expiresMs` | How long it may wait before it is out of date (60 s by default). |
 | `durationMs` | How long it stays when nobody touches it (15 s by default). |
 | `isEligible` | Checked again right before showing; false drops the message. |
+| `open` | Draws the message itself instead of the box at the bottom (the welcome); it then calls `closeAppMessage()`. |
 
 Rules:
 
@@ -1257,6 +1258,28 @@ Rules:
 - Speaking the persona's own language again withdraws the offer.
 - On click: same choice as in Settings, without the recorded intro; the answer in progress stops, a search in flight is left to finish, the session reopens (about 2.5 s) and the results stay. The new voice answers the question that was interrupted, or says in one sentence that it is taking over. Log: `persona_switched`.
 - With no session running, the choice applies to the next one.
+
+### Microphone refused
+
+When the browser refuses the microphone, or finds none, the home screen comes back and a `notice` offers to type instead ("Écrire une question" / "Type a question").
+
+## Welcome Of A First Visit (VOICE-AGENT-288)
+
+`#welcomeDialog`, 2.2.0. A modal dialog in the middle of the page, opened once per device after the launch splash, through the app messages (id `welcome`). Written in the browser's language: French, or English for every other language.
+
+| Step | Shown | Actions |
+|---|---|---|
+| `intro` | Always | "Commencer" / "Get started"; "Regarder d'abord" / "Look around first" closes it on the wall of examples |
+| `key` | Demo only (`BYOK_REQUIRED`), without a key | Key field, "Remember", link to OpenAI, price of a spoken question; "Plus tard" / "Later" closes it |
+| `ask` | Always | Open the microphone, run the example, or type. Without microphone support, only the last two |
+
+- Nothing is required: closed without a key, the app asks for it at the first paid action, with the usual dialog.
+- The key goes through the same check as the key dialog (`checkOpenAIKey()`). A key accepted with missing models shows the warning and a "Continuer" / "Continue" button.
+- The price is the total of Settings when the page can compute it, else the total measured on 2026-12-23 ($0.09).
+- At `ask`, a French browser that has no chosen persona and would get an English-speaking one is offered Brise, Sillage and that one. A click saves the choice and plays the recorded intro, as in Settings. The persona offer is then not repeated in that conversation.
+- Closed at any step, Escape included, it counts as seen. The step reached is kept in `localStorage` (`voiceAgent.welcomeStep`) until then, so a page reloaded while the visitor fetches a key opens at the same step.
+- Menu, "Welcome tour": opens it again.
+- Log: `welcome_step` (`step`), `welcome_closed` (`step`, `reason`: `look_first`, `key_later`, `microphone`, `example`, `type`, `escape`).
 
 ## History Buttons
 

@@ -6288,6 +6288,101 @@ button.t2sDrill:focus-visible {
   font-size: 0.9rem;
 }
 
+/* Welcome of a first visit: same box as the key dialog, a little wider. */
+.welcomeDialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+}
+
+.welcomeDialog::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.welcomeForm {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+}
+
+.welcomeProgress {
+  margin: 0;
+  color: var(--accent-secondary);
+  font-size: 0.85rem;
+}
+
+.welcomeTitle {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.2;
+}
+
+.welcomeTitle:focus {
+  outline: none;
+}
+
+.welcomeText {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.welcomeExamples {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.welcomeExamples li,
+.welcomeSay {
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent-primary);
+  border-radius: 6px;
+  background: var(--bg-tertiary);
+}
+
+.welcomeSay {
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.welcomePersonas {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.welcomeActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.welcomeActions button {
+  min-width: 0;
+  min-height: 46px;
+  padding: 0 14px;
+}
+
+.welcomeActions button.isSecondary {
+  border: 1px solid var(--border);
+  background: transparent;
+}
+
+.welcomeActions button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
 /* Speed per task (2026-11-15): one radio group per API task in the Settings screen. */
 .menuSpeed {
   display: grid;

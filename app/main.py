@@ -6001,6 +6001,9 @@ HARNESS_LOG_EVENTS = frozenset({
     "app_message_action",
     "app_message_closed",
     "persona_switched",
+    # 2026-12-24: the welcome of a first visit, step by step: where newcomers give up.
+    "welcome_step",
+    "welcome_closed",
     # 2026-12-23: OpenAI refused the GPT Live session for this account (403/404). The only
     # evidence of whether Live is open to every visitor's account.
     "live_session_refused",

@@ -31,6 +31,7 @@ const appMenuButton = document.querySelector("#appMenuButton");
 const appMenuBackdrop = document.querySelector("#appMenuBackdrop");
 const appMenuDrawer = document.querySelector("#appMenuDrawer");
 const appMessageElement = document.querySelector("#appMessage");
+const welcomeDialog = document.querySelector("#welcomeDialog");
 const appMenuTitle = document.querySelector("#appMenuTitle");
 const appMenuBackButton = document.querySelector("#appMenuBackButton");
 const appMenuCloseButton = document.querySelector("#appMenuCloseButton");
@@ -887,6 +888,7 @@ function renderCostSetting(catalogue) {
   }
 
   if (voice && agent && known && !unknown.length) {
+    spokenQuestionUsd = voice.active + agent.typical + searchTotal;  // also quoted by the welcome
     addLine(list, "Total", `: about ${formatUsd(voice.active + agent.typical + searchTotal)} for a new spoken question of one minute with one search, ${formatUsd(agent.typical + searchTotal)} without the voice minute.`);
   }
   const vision = catalogue.tasks?.vision;
@@ -1105,53 +1107,64 @@ function closeOpenAIKeyDialog() {
   }
 }
 
-async function submitOpenAIKey() {
-  const t = openAIKeyTexts();
-  const input = openAIKeyDialog.querySelector("#openaiKeyInput");
-  const key = input.value.trim();
+// Checks a typed key and has it kept: shared by the key dialog and the welcome. `t` holds the
+// sentences, `show(text, kind)` displays one. Returns { ok, missing }: missing lists the models
+// this account cannot use, the warning being then already on display.
+async function checkOpenAIKey(typed, remember, t, show) {
+  const key = typed.trim();
   if (!key) {
-    setOpenAIKeyStatus(t.empty, "error");
-    return;
+    show(t.empty, "error");
+    return { ok: false, missing: [] };
   }
   if (!/^[A-Za-z0-9_-]{20,512}$/.test(key)) {
-    setOpenAIKeyStatus(t.malformed, "error");
-    return;
+    show(t.malformed, "error");
+    return { ok: false, missing: [] };
   }
-  const saveButton = openAIKeyDialog.querySelector(".openaiKeySave");
-  saveButton.disabled = true;
-  setOpenAIKeyStatus(t.checking, "busy");
+  show(t.checking, "busy");
   try {
-    const response = await saveOpenAIKey(key, openAIKeyDialog.querySelector("#openaiKeyRemember").checked);
+    const response = await saveOpenAIKey(key, remember);
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       const code = body?.detail?.error_code || "";
-      setOpenAIKeyStatus(code === "openai_key_refused" ? t.refused : (body?.detail?.error || t.refused), "error");
+      show(code === "openai_key_refused" ? t.refused : (t.failed || body?.detail?.error || t.refused), "error");
       clientLog("openai_key_check", { ok: false, code });
-      return;
+      return { ok: false, missing: [] };
     }
-    input.value = "";
     const missing = Array.isArray(body.missing_models) ? body.missing_models : [];
     clientLog("openai_key_check", { ok: true, missing_models: missing });
     setupTaskModelSettings();  // the OpenAI models come back into Settings
-    const action = openAIKeyPendingAction;
-    if (missing.length) {
-      // Accepted, with a warning the visitor reads before going on.
-      setOpenAIKeyStatus(t.missing(missing.join(", ")), "warning");
-      openAIKeyPendingAction = null;
-      openAIKeyDialog.querySelector(".openaiKeyForget").hidden = false;
-      if (action) {
-        window.setTimeout(() => { closeOpenAIKeyDialog(); action(); }, 2500);
-      }
-      return;
-    }
-    closeOpenAIKeyDialog();
-    if (action) {
-      action();
-    }
+    show(missing.length ? t.missing(missing.join(", ")) : "", missing.length ? "warning" : "");
+    return { ok: true, missing };
   } catch (error) {
-    setOpenAIKeyStatus(String(error?.message || error), "error");
-  } finally {
-    saveButton.disabled = false;
+    show(t.failed || String(error?.message || error), "error");
+    return { ok: false, missing: [] };
+  }
+}
+
+async function submitOpenAIKey() {
+  const input = openAIKeyDialog.querySelector("#openaiKeyInput");
+  const saveButton = openAIKeyDialog.querySelector(".openaiKeySave");
+  saveButton.disabled = true;
+  const result = await checkOpenAIKey(input.value, openAIKeyDialog.querySelector("#openaiKeyRemember").checked,
+    openAIKeyTexts(), setOpenAIKeyStatus);
+  saveButton.disabled = false;
+  if (!result.ok) {
+    return;
+  }
+  input.value = "";
+  const action = openAIKeyPendingAction;
+  if (result.missing.length) {
+    // Accepted, with a warning the visitor reads before going on.
+    openAIKeyPendingAction = null;
+    openAIKeyDialog.querySelector(".openaiKeyForget").hidden = false;
+    if (action) {
+      window.setTimeout(() => { closeOpenAIKeyDialog(); action(); }, 2500);
+    }
+    return;
+  }
+  closeOpenAIKeyDialog();
+  if (action) {
+    action();
   }
 }
 
@@ -13763,11 +13776,13 @@ function choosePersona(slug) {
   clientLog("persona_selected", { soul: slug, voice: persona.voice || "", session_running: sessionRunning });
 }
 
+function stopPersonaIntro() {
+  personaIntroAudio?.pause();
+  personaIntroAudio = null;
+}
+
 function playPersonaIntro(persona) {
-  if (personaIntroAudio) {
-    personaIntroAudio.pause();
-    personaIntroAudio = null;
-  }
+  stopPersonaIntro();
   // Never over a live conversation: the intro would talk over the assistant and leak into the mic.
   if (!persona.intro_audio || sessionRunning) {
     return;
@@ -13792,9 +13807,11 @@ function playPersonaIntro(persona) {
 //   expiresMs   how long it may wait in the queue before it is out of date
 //   durationMs  how long it stays on screen when nobody touches it
 //   isEligible  checked again right before showing; false drops the message
+//   open()      draws the message itself instead of the box at the bottom (the welcome dialog);
+//               whoever draws it calls closeAppMessage()
 // }
 // ---------------------------------------------------------------------------------------
-const APP_MESSAGE_PRIORITY = { notice: 100, recommendation: 50, tip: 10 };
+const APP_MESSAGE_PRIORITY = { welcome: 200, notice: 100, recommendation: 50, tip: 10 };
 const APP_MESSAGE_DURATION_MS = 15000;
 const APP_MESSAGE_RESUME_MS = 5000;  // left on screen once the pointer or the focus has gone
 const APP_MESSAGE_GAP_MS = 2000;     // pause between two messages
@@ -13858,7 +13875,8 @@ function pumpAppMessages() {
 
 function armAppMessageClose(delayMs) {
   clearTimeout(appMessageCloseTimer);
-  appMessageCloseTimer = window.setTimeout(() => closeAppMessage("timeout"), delayMs);
+  // Infinity: stays until the user closes it (setTimeout would read it as 0).
+  if (Number.isFinite(delayMs)) appMessageCloseTimer = window.setTimeout(() => closeAppMessage("timeout"), delayMs);
 }
 
 // Closed by an action, a refusal or the clock: in all three cases the user has had the message.
@@ -13909,7 +13927,7 @@ function resetAppMessages() {
 function appMessageSurfaceBusy() {
   return !appMessageElement || videoModalOpen || isFullscreenImageViewerOpen() || isLookPreviewOpen()
     || isLaunchSplashActive() || Boolean(appMenuDrawer && !appMenuDrawer.hidden)
-    || Boolean(openAIKeyDialog?.open) || document.body.classList.contains("cinemaMode");
+    || Boolean(openAIKeyDialog?.open) || Boolean(welcomeDialog?.open) || document.body.classList.contains("cinemaMode");
 }
 
 function hideAppMessage() {
@@ -13925,6 +13943,10 @@ function measureAppMessage() {
 }
 
 function renderAppMessage(message) {
+  if (message.open) {
+    message.open();
+    return;
+  }
   const text = document.createElement("div");
   text.className = "appMessageText";
   const title = document.createElement("p");
@@ -14170,6 +14192,360 @@ function deliverPersonaHandover() {
     event_id: `persona_handover_${Date.now()}`,
     content: `The caller has just chosen you to continue this conversation in ${name}. Say in ${name}, in one short `
       + "sentence, that you are taking over, then wait. Do not repeat the previous answer and do not start any task.",
+  });
+}
+
+// ---------------------------------------------------------------------------------------
+// Welcome of a first visit (VOICE-AGENT-288, 2026-12-24): what the app does, the OpenAI key where
+// the visitor brings one, the first question. It goes through the app messages, at the highest
+// priority and once per device, but as a dialog in the middle of the page: a key is typed in it.
+// Closing it at any step counts as seen. Nothing here is required: the wall of examples stays
+// free, and requireOpenAIKey() asks for the key at the first paid action, as before.
+// ---------------------------------------------------------------------------------------
+const WELCOME_STEP_STORAGE_KEY = "voiceAgent.welcomeStep";
+// Shown when the page cannot compute it, which is the case before there is a key: the total of
+// Settings with the default models, measured 2026-12-23 at $0.094.
+const WELCOME_SPOKEN_QUESTION_USD = 0.09;
+let spokenQuestionUsd = null;
+let welcomeSteps = [];
+let welcomeStep = "";
+let welcomePersonaAsked = false;
+
+function browserLanguage() {
+  return normalizeUiLanguage(navigator.languages?.[0] || navigator.language || "en");
+}
+
+function welcomeTexts(language, usd) {
+  if (language === "fr") {
+    const price = usd.toFixed(2).replace(".", ",");
+    return {
+      introTitle: "Parlez cinéma avec moi",
+      introText: "Posez vos questions sur les films, les séries et ceux qui les font, à voix haute ou par écrit. "
+        + "Je vous réponds en parlant, et les affiches, les classements et les fiches s'affichent à l'écran.",
+      examples: ["Quels films a réalisés Agnès Varda ?", "Montre-moi les meilleurs thrillers des années soixante-dix",
+        "Qui a joué James Bond ?"],
+      begin: "Commencer",
+      look: "Regarder d'abord",
+      keyTitle: "Votre clé OpenAI",
+      keyText: `Cette démo utilise votre propre compte OpenAI : comptez environ ${price} $ par question parlée. `
+        + "Il faut une clé API et un peu de crédit sur ce compte ; un abonnement ChatGPT ne suffit pas.",
+      keyGet: "Créer une clé chez OpenAI",
+      keyLabel: "Clé API OpenAI",
+      keyRemember: "S'en souvenir 30 jours sur cet appareil",
+      keyPrivacy: "Votre navigateur garde la clé dans un cookie qu'aucun script de la page ne peut lire. Le serveur de ce site "
+        + "la transmet à OpenAI et à l'API de la base de films pour vos seules demandes, sans l'enregistrer. Les réponses vont dans un cache partagé.",
+      keyUse: "Utiliser cette clé",
+      keyLater: "Plus tard",
+      keyNext: "Continuer",
+      check: {
+        checking: "Vérification de la clé auprès d'OpenAI…",
+        empty: "Collez une clé qui commence par sk-.",
+        malformed: "Cela ne ressemble pas à une clé OpenAI.",
+        refused: "OpenAI a refusé cette clé.",
+        failed: "La clé n'a pas pu être vérifiée. Réessayez.",
+        missing: (models) => `Clé acceptée, mais ce compte n'a pas accès à : ${models}. La voix ou les réponses peuvent échouer.`,
+      },
+      askTitle: "Posez votre première question",
+      askText: "Ouvrez le micro et dites par exemple :",
+      askNoVoice: "Le micro n'est pas disponible dans ce navigateur. Écrivez par exemple :",
+      personaText: (present) => "Qui vous répond ? Brise et Sillage ont une voix française et parlent surtout de cinéma "
+        + `francophone. ${present} couvre tout le cinéma, avec une voix anglophone.`,
+      personaLabel: "Qui vous répond",
+      mic: "Ouvrir le micro",
+      run: "Lancer cet exemple",
+      type: "Écrire plutôt",
+      deniedTitle: "Le micro est resté fermé",
+      deniedText: "Le navigateur n'a pas pu l'ouvrir. Vous pouvez écrire vos questions.",
+      deniedAction: "Écrire une question",
+      deniedClose: "Fermer",
+    };
+  }
+  return {
+    introTitle: "Talk movies with me",
+    introText: "Ask about films, series and the people who make them, out loud or in writing. "
+      + "I answer by voice, and posters, rankings and details appear on screen.",
+    examples: ["Show me the best thrillers of the seventies", "What films did Agnès Varda direct?", "Who played James Bond?"],
+    begin: "Get started",
+    look: "Look around first",
+    keyTitle: "Your OpenAI key",
+    keyText: `This demo runs on your own OpenAI account: count about $${usd.toFixed(2)} per spoken question. `
+      + "You need an API key and some credit on that account; a ChatGPT subscription is not enough.",
+    keyGet: "Create a key at OpenAI",
+    keyLabel: "OpenAI API key",
+    keyRemember: "Remember for 30 days on this device",
+    keyPrivacy: "Your browser keeps the key in a cookie that no script of the page can read. This site's server passes it "
+      + "to OpenAI and to the movie database API for your own requests only, and does not store it. Answers go into a shared cache.",
+    keyUse: "Use this key",
+    keyLater: "Later",
+    keyNext: "Continue",
+    check: { ...openAIKeyTexts(), failed: "The key could not be checked. Try again." },
+    askTitle: "Ask your first question",
+    askText: "Open the microphone and say, for instance:",
+    askNoVoice: "The microphone is not available in this browser. Type, for instance:",
+    personaText: () => "",
+    personaLabel: "Who answers you",
+    mic: "Open the microphone",
+    run: "Run this example",
+    type: "Type instead",
+    deniedTitle: "The microphone stayed closed",
+    deniedText: "The browser could not open it. You can type your questions.",
+    deniedAction: "Type a question",
+    deniedClose: "Close",
+  };
+}
+
+function welcomeStepsNeeded() {
+  return BYOK_REQUIRED && !hasOpenAIKey() ? ["intro", "key", "ask"] : ["intro", "ask"];
+}
+
+function storeWelcomeStep(step) {
+  try {
+    if (step) window.localStorage.setItem(WELCOME_STEP_STORAGE_KEY, step);
+    else window.localStorage.removeItem(WELCOME_STEP_STORAGE_KEY);
+  } catch (_error) {
+    // Blocked storage: a reload starts again at the first step.
+  }
+}
+
+// A visitor sent to OpenAI for a key may find the page reloaded: back to the step they had reached.
+function storedWelcomeStep() {
+  try {
+    return window.localStorage.getItem(WELCOME_STEP_STORAGE_KEY) || "";
+  } catch (_error) {
+    return "";
+  }
+}
+
+function openWelcome({ resume = false } = {}) {
+  if (!welcomeDialog || welcomeDialog.open) return;
+  welcomeSteps = welcomeStepsNeeded();
+  welcomePersonaAsked = false;
+  const stored = resume ? storedWelcomeStep() : "";
+  // The key was the step reached, and there is one now: on to the question.
+  const first = stored === "key" && !welcomeSteps.includes("key") ? "ask" : stored;
+  welcomeDialog.lang = browserLanguage();
+  renderWelcomeStep(welcomeSteps.includes(first) ? first : "intro");
+  welcomeDialog.showModal();
+  welcomeDialog.querySelector(".welcomeTitle")?.focus({ preventScroll: true });
+}
+
+function closeWelcome(reason) {
+  if (!welcomeDialog?.open) return;
+  welcomeDialog.close();
+  welcomeDialog.replaceChildren();  // no key left in a field
+  storeWelcomeStep("");
+  stopPersonaIntro();
+  clientLog("welcome_closed", { step: welcomeStep, reason });
+  if (appMessageShown?.id === "welcome") closeAppMessage(reason);
+  // Who answers has just been asked: the offer of a French voice would ask it again.
+  if (welcomePersonaAsked) appMessagesSeen.add("persona-offer-fr");
+}
+
+function welcomeElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text) element.textContent = text;
+  return element;
+}
+
+function welcomeActions(...items) {
+  const actions = welcomeElement("div", "welcomeActions");
+  items.forEach(([label, run], index) => {
+    const button = welcomeElement("button", index ? "isSecondary" : "", label);
+    // The first one is the submit button of the step, so Enter in the key field runs it.
+    button.type = index ? "button" : "submit";
+    if (index) button.addEventListener("click", run);
+    actions.append(button);
+  });
+  return actions;
+}
+
+function renderWelcomeStep(step) {
+  welcomeStep = step;
+  storeWelcomeStep(step);
+  clientLog("welcome_step", { step });
+  const t = welcomeTexts(browserLanguage(), spokenQuestionUsd ?? WELCOME_SPOKEN_QUESTION_USD);
+  const form = welcomeElement("form", "welcomeForm");
+  form.noValidate = true;
+  const title = welcomeElement("h2", "welcomeTitle", { intro: t.introTitle, key: t.keyTitle, ask: t.askTitle }[step]);
+  title.id = "welcomeTitle";
+  title.tabIndex = -1;
+  form.append(welcomeElement("p", "welcomeProgress", `${welcomeSteps.indexOf(step) + 1} / ${welcomeSteps.length}`), title);
+  let submit = () => {};
+  if (step === "intro") {
+    const examples = welcomeElement("ul", "welcomeExamples");
+    examples.append(...t.examples.map((text) => welcomeElement("li", "", text)));
+    submit = () => renderWelcomeStep(welcomeSteps[1]);
+    form.append(welcomeElement("p", "welcomeText", t.introText), examples,
+      welcomeActions([t.begin], [t.look, () => closeWelcome("look_first")]));
+  } else if (step === "key") {
+    submit = renderWelcomeKey(form, t);
+  } else {
+    submit = renderWelcomeAsk(form, t);
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    submit();
+  });
+  welcomeDialog.replaceChildren(form);
+  welcomeDialog.scrollTop = 0;
+  title.focus({ preventScroll: true });
+}
+
+function renderWelcomeKey(form, t) {
+  const link = welcomeElement("a", "openaiKeyGet", t.keyGet);
+  link.href = OPENAI_KEY_PAGE;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  const label = welcomeElement("label", "openaiKeyLabel", t.keyLabel);
+  const input = document.createElement("input");
+  input.type = "password";
+  input.autocomplete = "off";
+  input.autocapitalize = "off";
+  input.spellcheck = false;
+  input.placeholder = "sk-...";
+  label.append(input);
+  const rememberLabel = welcomeElement("label", "openaiKeyRemember");
+  const remember = document.createElement("input");
+  remember.type = "checkbox";
+  remember.checked = openAIKeyRemembered();
+  rememberLabel.append(remember, t.keyRemember);
+  const status = welcomeElement("p", "openaiKeyStatus");
+  status.setAttribute("role", "status");
+  const setStatusLine = (text, kind) => {
+    status.textContent = text;
+    status.dataset.kind = kind;
+  };
+  const actions = welcomeActions([t.keyUse], [t.keyLater, () => closeWelcome("key_later")]);
+  const use = actions.firstElementChild;
+  form.append(welcomeElement("p", "welcomeText", t.keyText), link, label, rememberLabel, status, actions,
+    welcomeElement("p", "openaiKeyPrivacy", t.keyPrivacy));
+  let accepted = false;
+  return async () => {
+    if (accepted) {
+      renderWelcomeStep("ask");
+      return;
+    }
+    if (use.disabled) return;
+    use.disabled = true;
+    const result = await checkOpenAIKey(input.value, remember.checked, t.check, setStatusLine);
+    use.disabled = false;
+    if (!result.ok) {
+      input.focus();
+      return;
+    }
+    input.value = "";
+    // The dialog may have been closed during the check: the key is kept, nothing more to show.
+    if (!welcomeDialog.open || welcomeStep !== "key") return;
+    if (!result.missing.length) {
+      renderWelcomeStep("ask");
+      return;
+    }
+    // Accepted with a warning, left on screen until the visitor goes on.
+    accepted = true;
+    storeWelcomeStep("ask");
+    use.textContent = t.keyNext;
+  };
+}
+
+function renderWelcomeAsk(form, t) {
+  const voice = !realtimeUnavailableReason();
+  const example = t.examples[0];
+  form.append(welcomeElement("p", "welcomeText", voice ? t.askText : t.askNoVoice),
+    welcomeElement("p", "welcomeSay", example));
+  const personas = welcomePersonas();
+  if (personas.length) {
+    welcomePersonaAsked = true;
+    const group = welcomeElement("div", "welcomePersonas");
+    group.setAttribute("role", "radiogroup");
+    group.setAttribute("aria-label", t.personaLabel);
+    group.append(...personas.map((persona) => {
+      const button = welcomeElement("button", "personaChoice");
+      button.type = "button";
+      button.setAttribute("role", "radio");
+      button.setAttribute("aria-checked", String(persona.slug === activePersona?.slug));
+      const image = document.createElement("img");
+      image.src = appUrl(persona.avatar);
+      image.alt = "";
+      button.append(image, welcomeElement("span", "", personaDisplayName(persona).split(",").pop().trim()));
+      button.addEventListener("click", () => {
+        choosePersona(persona.slug);  // saved, and introduces itself aloud
+        group.querySelectorAll("button").forEach((other) => other.setAttribute("aria-checked", String(other === button)));
+      });
+      return button;
+    }));
+    form.append(welcomeElement("p", "welcomeText", t.personaText(personaDisplayName(activePersona))), group);
+  }
+  const run = () => {
+    closeWelcome("example");
+    runShowcaseQuestion(example);
+  };
+  const type = () => {
+    closeWelcome("type");
+    questionInput.focus();
+  };
+  const microphone = () => {
+    closeWelcome("microphone");
+    // From the menu a session may already be listening: the switch would close the microphone.
+    if (!(sessionRunning && userMicrophoneOpen)) toggleMicrophone();
+  };
+  form.append(voice
+    ? welcomeActions([t.mic], [t.run, run], [t.type, type])
+    : welcomeActions([t.run], [t.type, type]));
+  return voice ? microphone : run;
+}
+
+// A French browser whose persona speaks English, and nobody has chosen one yet: the two French
+// personas and the present one, which stays unless another is clicked.
+function welcomePersonas() {
+  if (browserLanguage() !== "fr" || soulPreference() || sessionRunning || activePersona?.language !== "en") return [];
+  const french = personasToOffer("fr");
+  if (!french.length) return [];
+  return [...french, activePersona];
+}
+
+function offerWelcome() {
+  enqueueAppMessage({
+    id: "welcome",
+    priority: APP_MESSAGE_PRIORITY.welcome,
+    oncePer: "device",
+    expiresMs: Infinity,
+    durationMs: Infinity,
+    // Already at work before it could show: no longer a newcomer to stop.
+    isEligible: () => !sessionRunning && !retainedContext.length && resultsPanel.hidden,
+    open: () => openWelcome({ resume: true }),
+  });
+}
+
+function setupWelcome() {
+  if (!welcomeDialog) return;
+  // Escape. preventDefault, then our own closing, which records it.
+  welcomeDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeWelcome("escape");
+  });
+  document.querySelector("#appMenuWelcomeButton")?.addEventListener("click", () => {
+    closeAppMenu({ restoreFocus: false });
+    openWelcome();
+  });
+}
+
+// The browser could not open the microphone: say it in words, with the other way in, and give back the
+// home screen, which start() had cleared.
+function offerTypingInstead() {
+  const t = welcomeTexts(browserLanguage(), WELCOME_SPOKEN_QUESTION_USD);
+  if (resultsPanel.hidden) {
+    launchShowcaseDismissed = false;
+    void maybeShowLaunchShowcase();
+  }
+  enqueueAppMessage({
+    id: "microphone-denied",
+    priority: APP_MESSAGE_PRIORITY.notice,
+    lang: browserLanguage(),
+    title: t.deniedTitle,
+    text: t.deniedText,
+    dismissLabel: t.deniedClose,
+    actions: [{ id: "type", label: t.deniedAction, run: () => questionInput.focus() }],
   });
 }
 
@@ -16087,6 +16463,8 @@ async function toggleMicrophone() {
       clientLog("live_voice_start_error", { message: error.message }, "error");
       cleanupConnection();
       setSessionRunning(false);
+      // Refused, or no microphone on this machine.
+      if (permissionDenied || error.name === "NotFoundError") offerTypingInstead();
     });
     return;
   }
@@ -20818,6 +21196,7 @@ setupTaskSpeedSettings();
 setupTaskModelSettings();
 setupCardFocusSetting();
 setupAppMessages();
+setupWelcome();
 
 stopButton.addEventListener("click", () => {
   closeAppMenu();
@@ -20986,7 +21365,9 @@ function keyboardOwnedElsewhere(event) {
     // question to answer. Letting "t" start a session or "n" reset the conversation from behind
     // it would act on an app the user cannot see, which is the same reason the burger drawer
     // handles its own keys.
-    isLookPreviewOpen()
+    isLookPreviewOpen() ||
+    // Same reason: a modal, with buttons of its own.
+    Boolean(welcomeDialog?.open)
   );
 }
 window.addEventListener("keydown", (event) => {
@@ -21882,7 +22263,7 @@ async function initCinemaMode(slug) {
 
 // VOICE-AGENT-121: resolve the active persona once per page load and preload its portrait, so
 // the badge is ready before the first word instead of decoding an image mid-answer.
-void loadActivePersona();
+const activePersonaReady = loadActivePersona();
 
 // On cold load, play the launch title before handing off to the sample showcase. With
 // ?cinema=<slug> (VOICE-AGENT-235) the episode takes the page instead: no splash, no showcase.
@@ -21890,9 +22271,12 @@ const cinemaSlug = cinemaSlugFromUrl();
 if (cinemaSlug) {
   void initCinemaMode(cinemaSlug);
 } else {
-  runLaunchSplash().catch((error) => {
+  const splashOver = runLaunchSplash().catch((error) => {
     log("launch splash error", error.message);
     hideLaunchSplash();
     void maybeShowLaunchShowcase();
   });
+  // After the splash, which a dialog would cover, and once the personas are known, since the last
+  // step offers them (loadActivePersona() never rejects).
+  void Promise.all([splashOver, activePersonaReady]).then(offerWelcome);
 }

@@ -125,6 +125,15 @@ api.resetAppMessages();
 check("once per device survives a new conversation", api.enqueueAppMessage(message("once", api.P.tip, { oncePer: "device" })), false);
 
 api.reset();
+api.enqueueAppMessage(message("tip", api.P.tip));
+api.enqueueAppMessage(message("welcome", api.P.welcome, { oncePer: "device", expiresMs: Infinity, durationMs: Infinity }));
+api.advance(3600000);
+check("the welcome comes first and never closes by itself", api.shown(), "welcome");
+api.closeAppMessage("look_first");
+api.resetAppMessages();
+check("the welcome is shown once per device", api.enqueueAppMessage(message("welcome", api.P.welcome, { oncePer: "device" })), false);
+
+api.reset();
 api.considerPersonaOffer("Who directed Les Quatre Cents Coups?");
 check("English persona, English question: nothing", api.shown(), null);
 api.considerPersonaOffer("Quels films a réalisés Agnès Varda ?");

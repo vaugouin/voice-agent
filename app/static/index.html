@@ -243,6 +243,15 @@
             <path d="M9 5l7 7-7 7" />
           </svg>
         </button>
+        <button id="appMenuWelcomeButton" class="appMenuNavItem" type="button">
+          <span>
+            <strong>Welcome tour</strong>
+            <span>What the app does, and a first question.</span>
+          </span>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
       </nav>
 
       <section id="appMenuSettingsScreen" class="appMenuScreen appMenuSection" aria-labelledby="settingsTitle" data-app-menu-screen="settings" hidden>
@@ -432,6 +441,11 @@
         <a class="openaiKeyGet" href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Get a key</a>
       </form>
     </dialog>
+
+    <!-- Welcome of a first visit, in the browser's language (French or English): what the app does,
+         the OpenAI key where the visitor brings one, the first question. Filled step by step by
+         renderWelcomeStep() in app.js, shown once per device, and again from the menu. -->
+    <dialog id="welcomeDialog" class="welcomeDialog" aria-labelledby="welcomeTitle"></dialog>
 
     <script src="./static/app.js?v=__APP_VERSION__" type="module"></script>
   </body>
