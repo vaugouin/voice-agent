@@ -572,6 +572,7 @@ class Soul(NamedTuple):
     brevity: str
     voice: str
     prose: str
+    owner_only: bool = False
 
 
 def _split_soul_file(raw: str) -> tuple[dict[str, str], str]:
@@ -626,6 +627,7 @@ def _read_soul(path: Path, slug: str) -> Soul | None:
         brevity=brevity,
         voice=meta.get("voice", "").strip().lower(),
         prose=prose,
+        owner_only=meta.get("visibility", "").strip().lower() == "owner",
     )
 
 
@@ -634,7 +636,8 @@ def _read_agent_souls() -> dict[str, Soul]:
     ``souls/<slug>.md``. Loaded once at import, like ``VERSION`` and the persona before it, so
     selection at request time is a dict lookup and never a filesystem read. ``_core.md`` is
     skipped here: its leading underscore fails ``SOUL_SLUG_RE``, so it can never be selected
-    as a persona.
+    as a persona. A file with ``visibility: owner`` is skipped where visitors pay with their own
+    key (``BYOK_REQUIRED``): a persona under test can be committed without reaching the demo.
     """
     souls: dict[str, Soul] = {}
     default = _read_soul(ROOT.parent / "SOUL.md", DEFAULT_SOUL_SLUG)
@@ -649,7 +652,7 @@ def _read_agent_souls() -> dict[str, Soul]:
         if slug in souls or not SOUL_SLUG_RE.match(slug):
             continue
         soul = _read_soul(path, slug)
-        if soul:
+        if soul and not (soul.owner_only and BYOK_REQUIRED):
             souls[slug] = soul
     return souls
 
@@ -705,13 +708,35 @@ def soul_instructions(soul: Soul) -> str:
     """
     return " ".join(part for part in (soul.prose, AGENT_SOUL_CORE) if part)
 
-# VOICE-AGENT-258. Only the three audited alternatives opt in. The default (and
+# VOICE-AGENT-258. Only the alternatives listed here opt in. The default (and
 # unrecognised/custom slugs) retains the historical prompt strings byte for byte.
 # Character stays in the soul files; operational length and rendering live here.
 PERSONA_RESPONSE_LENGTHS = {
     "video-store": {"answer": "three to five", "brief": "three to five", "deep": "six to nine"},
     "scholar": {"answer": "four to seven", "brief": "four to seven", "deep": "eight to twelve"},
     "chatterbox": {"answer": "twelve to eighteen", "brief": "eight to twelve", "deep": "sixteen to twenty-four"},
+    "french-brise": {"answer": "three to five", "brief": "three to five", "deep": "six to nine"},
+    "french-sillage": {"answer": "three to five", "brief": "three to five", "deep": "six to nine"},
+}
+
+
+# A specialist's field, applied to the search itself. The persona prose is not enough: the search
+# tool demands the question verbatim, so on 2026-12-24 "Quelles sont les meilleures comédies des
+# années 60 ?" was sent as is and the screen showed Dr. Strangelove while the voice recommended
+# PlayTime. This is the one allowed exception to the verbatim rule, and only for these personas.
+FRENCH_CINEMA_SEARCH_SCOPE = (
+    "French-language field, the only exception to sending the question VERBATIM to "
+    "query_text2sql: when the user asks for a choice, list or ranking of movies or series and "
+    "names no country, no language, no person, no title, no company and no collection, send "
+    "their words with the French-language restriction added right after the kind of work, and "
+    "change nothing else. \"Quelles sont les meilleures comédies des années 60 ?\" is sent as "
+    "\"Quelles sont les meilleures comédies en langue française des années 60 ?\"; \"best "
+    "thrillers of the 1970s\" as \"best French-language thrillers of the 1970s\". In every other "
+    "case, and when the user asks for films from anywhere, send the question VERBATIM."
+)
+PERSONA_SEARCH_SCOPES = {
+    "french-brise": FRENCH_CINEMA_SEARCH_SCOPE,
+    "french-sillage": FRENCH_CINEMA_SEARCH_SCOPE,
 }
 
 
@@ -3382,6 +3407,7 @@ def realtime_session_config(
         + " " + VISION_VOICE_TURN_INSTRUCTIONS
         + " " + VISION_TURN_INSTRUCTIONS
         + " " + VISION_ERROR_INSTRUCTIONS
+        + (" " + PERSONA_SEARCH_SCOPES[active_soul.slug] if active_soul.slug in PERSONA_SEARCH_SCOPES else "")
         # VOICE-AGENT-143: the date is resolved here, at session creation, so a session that
         # spans midnight keeps the date it opened with. Acceptable: a session lasts minutes.
         + " " + current_date_instructions()

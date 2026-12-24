@@ -13687,7 +13687,7 @@ function setActivePersona(persona) {
 }
 
 // ---------------------------------------------------------------------------------------
-// VOICE-AGENT-215: persona picker in Settings. The four portraits, one click to switch, and
+// VOICE-AGENT-215: persona picker in Settings. The portraits, one click to switch, and
 // the persona's recorded intro played in its own voice. The choice is stored on this device
 // (PERSONA_STORAGE_KEY) and wins over ?soul= and AGENT_SOUL. A Realtime session keeps the
 // persona and voice it was opened with, so a switch during a session applies to the next one;
@@ -15071,7 +15071,7 @@ function buildReconnectResume(reason) {
 
 // VOICE-AGENT-258: keep the legacy recovery instruction for default/unknown profiles.
 function reconnectAnswerInstructions(soul) {
-  return ["video-store", "scholar", "chatterbox"].includes(soul)
+  return ["video-store", "scholar", "chatterbox", "french-brise", "french-sillage"].includes(soul)
     ? "Continue the interrupted spoken answer in this session's usual style and level of detail."
     : "Continue the interrupted spoken answer concisely.";
 }

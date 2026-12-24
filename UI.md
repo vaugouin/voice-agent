@@ -1160,10 +1160,11 @@ including typed requests sent on an open voice connection, use the profile that
 connection actually opened with. Per-response presentation instructions
 expire after that answer, so the next film question uses the ordinary cinema rules.
 
-The four persona choices retain the same selection timing: typed requests use the current
+The persona choices (six on the owner instance, four in the demo) retain the same selection timing: typed requests use the current
 Settings choice, while an open voice connection keeps the profile it was created with.
 Open explanations differ in stance and length: `video-store` gives and defends a viewing
-judgment; `scholar` explains a mechanism; `chatterbox` develops several connected angles.
+judgment; `scholar` explains a mechanism; `chatterbox` develops several connected angles;
+`french-brise` and `french-sillage` present French-language cinema, in French by default.
 Narrow facts and explicit requests for brevity stay short. The default keeps its existing
 behavior. A displayed list is still summarized rather than read row by row.
 
