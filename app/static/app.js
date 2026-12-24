@@ -12255,6 +12255,9 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
       body.append(metrics);
     }
     appendChipStrip(body, "Also known as", splitList(record.ALSO_KNOWN_AS ?? record.ALIASES, 10));
+    // Wikidata occupations (P106), as the API orders them: preferred rank first, then the most
+    // common. The name is already in the interface language, English where Wikidata has no French label.
+    appendChipStrip(body, uiText("Occupations", "Professions"), (record.occupations || []).map((occupation) => occupation && occupation.OCCUPATION_NAME));
     const knownForActing = String(record.KNOWN_FOR_DEPARTMENT || "").toLowerCase() === "acting";
     const movieCrewCredits = dedupeCrewCredits(record.movie_crew);
     const seriesCrewCredits = dedupeCrewCredits(record.series_crew);

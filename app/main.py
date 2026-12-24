@@ -1331,7 +1331,8 @@ DETAIL_ENTITY_CONFIG = {
             "Get all fields for a person by TMDb ID_PERSON, including name, "
             "biography, birth/death dates, gender, country of birth, known-for "
             "department, IMDb/Wikidata IDs, popularity, movie_cast, movie_crew, "
-            "series_cast, series_crew, groups, deaths, awards, and nominations."
+            "series_cast, series_crew, groups, deaths, awards, nominations, and "
+            "occupations (Wikidata occupations, most significant first)."
         ),
     },
     "company": {
