@@ -327,6 +327,7 @@ const DETAIL_TOOL_ENTITIES = {
   get_death_detail: "death",
   get_award_detail: "award",
   get_nomination_detail: "nomination",
+  get_occupation_detail: "occupation",
   get_location_detail: "location",
   get_source_work_detail: "source_work", // VOICE-AGENT-218
 };
@@ -2516,6 +2517,7 @@ function detailArgsSignature(args = {}) {
       "ID_DEATH",
       "ID_AWARD",
       "ID_NOMINATION",
+      "ID_OCCUPATION",
       "ID_LOCATION",
       "ID_SOURCE_WORK",
       // Legacy tolerance only: locations keyed on ID_WIKIDATA before API 1.1.19. Kept last so
@@ -2555,6 +2557,7 @@ function recordIdentitySignature(record = {}) {
     "ID_DEATH",
     "ID_AWARD",
     "ID_NOMINATION",
+    "ID_OCCUPATION",
     "ID_SOURCE_WORK",
     "ID_WIKIDATA",
   ];
@@ -3971,10 +3974,11 @@ function appendMetric(parent, label, value, { record = null } = {}) {
 // when the list is empty.
 function appendChipStrip(parent, label, chips) {
   // Each chip is a plain string, or { text, title } when a hover tooltip is wanted
-  // (e.g. a country flag chip with the full country name as its title).
+  // (e.g. a country flag chip with the full country name as its title). With { text, record },
+  // where the record names an entity that has a page, the chip is a button that opens it.
   const items = (Array.isArray(chips) ? chips : [])
     .map((chip) => (chip && typeof chip === "object")
-      ? { text: String(chip.text ?? "").trim(), title: String(chip.title ?? "").trim() }
+      ? { text: String(chip.text ?? "").trim(), title: String(chip.title ?? "").trim(), record: chip.record }
       : { text: String(chip ?? "").trim(), title: "" })
     .filter((item) => item.text);
   if (!items.length) {
@@ -3986,9 +3990,18 @@ function appendChipStrip(parent, label, chips) {
   const list = document.createElement("div");
   list.className = "detailChips";
   for (const item of items) {
-    const chip = document.createElement("span");
-    chip.className = "detailChip";
+    const opens = Boolean(item.record && detailRequestFromRecord(item.record));
+    const chip = document.createElement(opens ? "button" : "span");
+    chip.className = opens ? "detailChip detailChipLink" : "detailChip";
     chip.textContent = item.text;
+    if (opens) {
+      chip.type = "button";
+      chip.addEventListener("click", () => {
+        showRecordDetail(item.record).catch((error) => {
+          log("detail chip click error", error.message);
+        });
+      });
+    }
     if (item.title) {
       chip.title = item.title;
     }
@@ -4328,6 +4341,7 @@ function cardSpecFromRecord(record) {
     record.DEATH_NAME ||
     record.AWARD_NAME ||
     record.NOMINATION_NAME ||
+    record.OCCUPATION_NAME ||
     // Locations carried ITEM_LABEL while they were read from T_WC_T2S_ITEM. API 1.1.19
     // (FASTAPI-TEXT2SQL-247) gave them their own table and the column became LOCATION_NAME,
     // so this chain stopped naming them: the card spec fell through to null and every place
@@ -9993,6 +10007,9 @@ function detailRequestFromRecord(record) {
   if (record.ID_NOMINATION) {
     return { toolName: "get_nomination_detail", id: record.ID_NOMINATION };
   }
+  if (record.ID_OCCUPATION) {
+    return { toolName: "get_occupation_detail", id: record.ID_OCCUPATION };
+  }
   // Locations key on ID_LOCATION since API 1.1.19 (FASTAPI-TEXT2SQL-247). This used to fall
   // back to any record carrying ID_WIKIDATA, which is wrong twice over: thirteen other tables
   // carry that column, so a non-location row reaching here was opened as a location, and the
@@ -10057,6 +10074,7 @@ function visualTitle(item) {
     item.DEATH_NAME,
     item.AWARD_NAME,
     item.NOMINATION_NAME,
+    item.OCCUPATION_NAME,
     item.DESCRIPTION,
     item.DESCRIPTION_FR,
     item.ITEM_LABEL,
@@ -11821,6 +11839,7 @@ function titleForRecord(record) {
     record.DEATH_NAME,
     record.AWARD_NAME,
     record.NOMINATION_NAME,
+    record.OCCUPATION_NAME,
     record.SOURCE_WORK_NAME,
     // VOICE-AGENT-267: API 1.1.19 renamed the location label from ITEM_LABEL to LOCATION_NAME.
     record.LOCATION_NAME,
@@ -12051,7 +12070,9 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
       media.append(backdropViewer);
     }
   } else {
-    const poster = record.POSTER_PATH || record.PROFILE_PATH || record.LOGO_PATH || record.WIKIPEDIA_IMAGE_PATH;
+    // An occupation has one picture, the lead image of its Wikipedia article, under this name.
+    const poster = record.POSTER_PATH || record.PROFILE_PATH || record.LOGO_PATH || record.WIKIPEDIA_IMAGE_PATH
+      || (record.ID_OCCUPATION ? record.WIKIPEDIA_MAIN_IMAGE_URL : "");
     const synthetic = (record.ID_COMPANY || record.ID_NETWORK)
       ? { itemClass: record.ID_NETWORK ? "network" : "company", id: record.ID_NETWORK || record.ID_COMPANY }
       : null;
@@ -12259,7 +12280,7 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     appendChipStrip(body, "Also known as", splitList(record.ALSO_KNOWN_AS ?? record.ALIASES, 10));
     // Wikidata occupations (P106), as the API orders them: preferred rank first, then the most
     // common. The name is already in the interface language, English where Wikidata has no French label.
-    appendChipStrip(body, uiText("Occupations", "Professions"), (record.occupations || []).map((occupation) => occupation && occupation.OCCUPATION_NAME));
+    appendChipStrip(body, uiText("Occupations", "Professions"), (record.occupations || []).map((occupation) => occupation && ({ text: occupation.OCCUPATION_NAME, record: occupation })));
     const knownForActing = String(record.KNOWN_FOR_DEPARTMENT || "").toLowerCase() === "acting";
     const movieCrewCredits = dedupeCrewCredits(record.movie_crew);
     const seriesCrewCredits = dedupeCrewCredits(record.series_crew);
@@ -12291,7 +12312,7 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     }
   } else {
     // Shared branch for company / network / collection / topic / list / location / movement /
-    // technical / genre / group / death / award / nomination. Every tile is skip-empty, so each
+    // technical / genre / group / death / award / nomination / occupation. Every tile is skip-empty, so each
     // entity surfaces only the fields its own table carries (VOICE-AGENT-092).
     appendMetric(metrics, "Type", firstValue(record.COLLECTION_TYPE, record.TOPIC_TYPE, record.LIST_TYPE, record.MOVEMENT_TYPE, record.TECHNICAL_TYPE ? prettyLabel(record.TECHNICAL_TYPE) : "", record.GROUP_TYPE, record.DEATH_TYPE, record.AWARD_TYPE, record.NOMINATION_TYPE, record.LOCATION_TYPE ? prettyLabel(record.LOCATION_TYPE) : "", record.INSTANCE_OF));
     appendMetric(metrics, "Movies", firstValue(record.MOVIE_COUNT, record.MOVIE_WORK_COUNT));  // MOVIE_WORK_COUNT: group (VOICE-AGENT-225)
@@ -18552,6 +18573,7 @@ async function callEntityDetail(toolName, args) {
     args.ID_DEATH ||
     args.ID_AWARD ||
     args.ID_NOMINATION ||
+    args.ID_OCCUPATION ||
     args.ID_LOCATION;
   if (!entity || (!detailPath && !id)) {
     throw new Error(`Missing id for ${toolName}`);

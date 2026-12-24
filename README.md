@@ -422,6 +422,7 @@ The local adapter forwards to the text2sql API detail endpoints documented in `C
 | `get_death_detail` | `GET /deaths/{id}?ui_language=...` | `ID_DEATH` |
 | `get_award_detail` | `GET /awards/{id}?ui_language=...` | `ID_AWARD` |
 | `get_nomination_detail` | `GET /nominations/{id}?ui_language=...` | `ID_NOMINATION` |
+| `get_occupation_detail` | `GET /occupations/{id}?ui_language=...` | `ID_OCCUPATION`, from the `occupations` of a person |
 | `get_location_detail` | `GET /locations/{id}?ui_language=...` | `ID_LOCATION`, for example `1` |
 | `get_source_work_detail` | `GET /sourceworks/{id}?ui_language=...` | `ID_SOURCE_WORK` (API FASTAPI-TEXT2SQL-323; answers 404 on an API that predates the route, and the sheet then says the page is not available yet) |
 
@@ -540,7 +541,7 @@ Search result answer panels include an icon-only query-details toggle on the rig
 Click-through behavior:
 
 - Cards for records with a supported entity ID open the matching in-app detail page instead of navigating away.
-- Supported click-through records include movies, series, seasons, episodes, people, companies, networks, collections, topics, lists, movements, technicals, genres, groups, deaths, awards, nominations, locations (keyed on `ID_LOCATION` since API 1.1.19), and source works (`ID_SOURCE_WORK`, from a `source_work` search row or a `based_on` item). A source work that is itself a film or series carries that title's `ID_MOVIE` / `ID_SERIE` too, so `ID_SOURCE_WORK` is tested first.
+- Supported click-through records include movies, series, seasons, episodes, people, companies, networks, collections, topics, lists, movements, technicals, genres, groups, deaths, awards, nominations, occupations (from the chips of a person page), locations (keyed on `ID_LOCATION` since API 1.1.19), and source works (`ID_SOURCE_WORK`, from a `source_work` search row or a `based_on` item). A source work that is itself a film or series carries that title's `ID_MOVIE` / `ID_SERIE` too, so `ID_SOURCE_WORK` is tested first.
 - The detail view uses the same local `GET /tool/detail/{entity}/{id}?ui_language=...` adapter as Live detail tool calls, then renders the returned record content in the results panel.
 - Entity detail tool outputs keep compact `wikipedia_content` available to the model for grounding background, history, biography, plot-context, and explanatory answers, but the UI does not render Wikipedia content sections on detail pages.
 - Normal detail answers stay concise. When the user explicitly asks "tell me more", "in detail", "the full story", or a similar verbose follow-up, the app treats that single turn as a verbose detail request: it relaxes the model-facing `wikipedia_content` caps for the relevant detail tool output and instructs the model to give a longer paraphrased answer grounded in the returned Wikipedia sections. The raw Wikipedia sections are still not rendered as UI content and should not be read verbatim.

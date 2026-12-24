@@ -2176,6 +2176,20 @@ button.search-poster-card-link {
   font-size: 0.9rem;
 }
 
+/* A chip that opens a page (the occupations of a person). The global button rule sets a 96 px
+   minimum width and a 42 px minimum height, reset here so it keeps the size of a plain chip. */
+button.detailChipLink {
+  min-width: 0;
+  min-height: 0;
+  border-color: rgb(3 218 198 / 48%);
+  line-height: 1.35;
+}
+
+button.detailChipLink:hover {
+  border-color: var(--accent-secondary);
+  color: var(--accent-secondary);
+}
+
 .detailVisualSection {
   min-width: 0;
   display: grid;

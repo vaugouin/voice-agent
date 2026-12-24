@@ -1332,7 +1332,8 @@ DETAIL_ENTITY_CONFIG = {
             "biography, birth/death dates, gender, country of birth, known-for "
             "department, IMDb/Wikidata IDs, popularity, movie_cast, movie_crew, "
             "series_cast, series_crew, groups, deaths, awards, nominations, and "
-            "occupations (Wikidata occupations, most significant first)."
+            "occupations (Wikidata occupations, most significant first, each with its "
+            "ID_OCCUPATION)."
         ),
     },
     "company": {
@@ -1466,6 +1467,19 @@ DETAIL_ENTITY_CONFIG = {
         "description": (
             "Get all fields for an award by ID_AWARD, plus associated movies, "
             "TV series, and persons ordered by display order."
+        ),
+    },
+    "occupation": {
+        "tool_name": "get_occupation_detail",
+        "path": "occupations",
+        "id_name": "ID_OCCUPATION",
+        "id_param": "id",
+        "id_type": "integer",
+        "description": (
+            "Get an occupation (a Wikidata trade such as actor, screenwriter or narrator) by "
+            "ID_OCCUPATION, plus the persons who hold it, most popular first. PERSON_COUNT is "
+            "how many persons hold it. Use ID_OCCUPATION from the occupations of "
+            "get_person_detail."
         ),
     },
     "nomination": {
