@@ -1802,6 +1802,15 @@ button.search-poster-card-link {
   box-shadow: 0 18px 40px rgb(0 0 0 / 45%);
 }
 
+/* No picture to show (an occupation without one): the text takes the full width. */
+.singleDetail.noPoster {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.singleDetailPoster[hidden] {
+  display: none;
+}
+
 .singleDetailPoster img {
   display: block;
   width: 100%;

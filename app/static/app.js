@@ -12150,6 +12150,16 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
       const viewer = buildSingleImageViewer(record, poster, "poster");
       applySyntheticLogo(viewer, viewer.querySelector("img"), titleForRecord(record), synthetic);
       media.append(viewer);
+    } else if (record.ID_OCCUPATION) {
+      // Many occupations have no picture, and a box repeating the name looked unfinished: the text
+      // takes the full width. The column stays reserved while loading, because the chip that opened
+      // the page carries no picture and the full record may bring one.
+      if (loading) {
+        media.style.visibility = "hidden";
+      } else {
+        media.hidden = true;
+        detail.classList.add("noPoster");
+      }
     } else {
       const fallback = document.createElement("div");
       fallback.className = "posterFallback";
