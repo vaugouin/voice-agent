@@ -4420,9 +4420,11 @@ function cardSpecFromRecord(record) {
     "";
 
   if (name || record.POSTER_PATH || record.WIKIPEDIA_IMAGE_PATH) {
+    // An occupation has one picture, the lead image of its Wikipedia article, under its own name.
+    const occupationImage = record.ID_OCCUPATION ? record.WIKIPEDIA_MAIN_IMAGE_URL : "";
     return withRecordDetail({
       title: name || "Result",
-      imageUrl: imageUrl(record.POSTER_PATH || record.WIKIPEDIA_IMAGE_PATH, "w342"),
+      imageUrl: imageUrl(record.POSTER_PATH || record.WIKIPEDIA_IMAGE_PATH || occupationImage, "w342"),
       meta: [
         record.TOPIC_TYPE,
         record.LIST_TYPE,
@@ -7696,7 +7698,7 @@ function text2SqlRequestedViewReply({ ok, representation = "", view = "", availa
 // idColumn "" for the main entity with no evident pair (the whole row is then the record).
 const T2S_TABLE_LINK_ID_COLUMNS = [
   "ID_MOVIE", "ID_SERIE", "ID_PERSON", "ID_T2S_COLLECTION", "ID_T2S_LIST", "ID_TOPIC", "ID_MOVEMENT",
-  "ID_TECHNICAL", "ID_GROUP", "ID_DEATH", "ID_AWARD", "ID_NOMINATION", "ID_COMPANY", "ID_NETWORK",
+  "ID_TECHNICAL", "ID_GROUP", "ID_DEATH", "ID_AWARD", "ID_NOMINATION", "ID_OCCUPATION", "ID_COMPANY", "ID_NETWORK",
   "ID_LOCATION", "ID_SOURCE_WORK", "ID_GENRE", "ID_CONTENT",
 ];
 
@@ -12400,7 +12402,7 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     if (record.ID_LOCATION) {
       appendMetric(metrics, uiText("Episodes", "Épisodes"), record.EPISODE_COUNT); // VOICE-AGENT-232
     }
-    appendMetric(metrics, record.ID_GROUP ? uiText("Members", "Membres") : "Persons", record.PERSON_COUNT);
+    appendMetric(metrics, record.ID_GROUP ? uiText("Members", "Membres") : uiText("Persons", "Personnes"), record.PERSON_COUNT);
     appendMetric(metrics, "IMDb", formatRating(record.IMDB_RATING || record.IMDB_RATING_WEIGHTED));
     appendMetric(metrics, "Popularity", formatRating(record.POPULARITY));           // company/collection/topic/list/movement/technical/group
     appendMetric(metrics, "Country", countryFlag(record.ORIGIN_COUNTRY));            // company/network
