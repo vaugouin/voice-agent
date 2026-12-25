@@ -1161,11 +1161,13 @@ including typed requests sent on an open voice connection, use the profile that
 connection actually opened with. Per-response presentation instructions
 expire after that answer, so the next film question uses the ordinary cinema rules.
 
-The six persona choices retain the same selection timing: typed requests use the current
+The seven persona choices retain the same selection timing: typed requests use the current
 Settings choice, while an open voice connection keeps the profile it was created with.
 Open explanations differ in stance and length: `video-store` gives and defends a viewing
 judgment; `scholar` explains a mechanism; `chatterbox` develops several connected angles;
 `french-brise` and `french-sillage` present French-language cinema, in French by default.
+`companion-fr` is the default character in French, for all cinema. A browser set to French starts
+with it as long as nobody has chosen a persona; this start is not stored as a choice.
 Narrow facts and explicit requests for brevity stay short. The default keeps its existing
 behavior. A displayed list is still summarized rather than read row by row.
 
@@ -1256,7 +1258,7 @@ Rules:
 ### Persona offer (VOICE-AGENT-286)
 
 - Trigger: an utterance of at least four words, spoken or typed, in the other language than the persona's. `utteranceLanguage()` wants two different conversation words, one in the first four words, so "Who directed Les Quatre Cents Coups?" stays English and a title alone says nothing. A title that is itself a sentence ("Comment je me suis disputé") can still be taken for one.
-- French: "Continuer en français ?" with Brise and Sillage. English: "Continue in English?" with the last English persona used on this device (`voiceAgent.lastPersona.en`) and the default one.
+- French: "Continuer en français ?" with the last French persona used on this device, if any, and `companion-fr` ("Tout le cinéma"). English: "Continue in English?" with the last English persona used on this device (`voiceAgent.lastPersona.en`) and the default one.
 - Speaking the persona's own language again withdraws the offer.
 - On click: same choice as in Settings, without the recorded intro; the answer in progress stops, a search in flight is left to finish, the session reopens (about 2.5 s) and the results stay. The new voice answers the question that was interrupted, or says in one sentence that it is taking over. Log: `persona_switched`.
 - With no session running, the choice applies to the next one.
@@ -1295,7 +1297,7 @@ When the browser refuses the microphone, or finds none, the home screen comes ba
 - Nothing is required: closed without a key, the app asks for it at the first paid action, with the usual dialog.
 - The key goes through the same check as the key dialog (`checkOpenAIKey()`). A key accepted with missing models shows the warning and a "Continuer" / "Continue" button.
 - The price is the total of Settings when the page can compute it, else the total measured on 2026-12-23 ($0.09).
-- At `ask`, a French browser that has no chosen persona and would get an English-speaking one is offered Brise, Sillage and that one. A click saves the choice and plays the recorded intro, as in Settings. The persona offer is then not repeated in that conversation.
+- At `ask`, a French browser that has no chosen persona sees who will answer: `companion-fr` ("Tout le cinéma"), already selected, then Brise, Sillage and the default English-speaking persona. A click saves the choice and plays the recorded intro, as in Settings. The persona offer is then not repeated in that conversation.
 - Closed at any step, Escape included, it counts as seen. The step reached is kept in `localStorage` (`voiceAgent.welcomeStep`) until then, so a page reloaded while the visitor fetches a key opens at the same step.
 - Menu, "Welcome tour": opens it again.
 - Log: `welcome_step` (`step`), `welcome_closed` (`step`, `reason`: `look_first`, `key_later`, `microphone`, `example`, `type`, `escape`).

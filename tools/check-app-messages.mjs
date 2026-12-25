@@ -45,8 +45,13 @@ const appUrl = (path) => path;
 let sessionRunning = true, liveSessionReady = true, realtimeSessionSoul = "default", activePersona = null;
 const persona = (slug, language, label = slug) => ({ slug, language, label, avatar: slug });
 let personaCatalog = [persona("default", "en"), persona("chatterbox", "en"), persona("scholar", "en"), persona("video-store", "en"),
-  persona("french-brise", "fr", "French cinema, Brise"), persona("french-sillage", "fr", "French cinema, Sillage")];
+  persona("companion-fr", "fr", "Cinema companion, in French"), persona("french-brise", "fr", "French cinema, Brise"), persona("french-sillage", "fr", "French cinema, Sillage")];
 ${region("function foldLanguageText(", "\nfunction normalizedIntentText(")}
+const PERSONA_STORAGE_KEY = "soul", SOUL_SLUG_PATTERN = /^[a-z0-9-]+$/;
+let sessionSoulOverride = "", browser = "en";
+const browserLanguage = () => browser, storedSoulPreference = () => stored[PERSONA_STORAGE_KEY] ?? null;
+window.location = { search: "" };
+${region("const FRENCH_DEFAULT_SOUL", "// VOICE-AGENT-118: Realtime voice for this page load")}
 ${region("function personaDisplayName(", "\nfunction renderPersonaPicker(")}
 ${region("// App messages (2026-12-24)", "// End of the message queue")}
 ${region("// Persona offer (VOICE-AGENT-286)", "function switchConversationPersona(")}
@@ -80,10 +85,14 @@ const tips = { turn, learnTip, setTipsEnabled, tipsEnabled, asked: () => asked, 
   fresh: () => { reset(); tipsLearned.clear(); resetTips(); t2sView = null; asked = []; userMicrophoneOpen = false; activeUiLanguage = "en"; } };
 const shown = () => drawn?.id ?? null;
 const reset = () => { resetAppMessages(); busy = false; stored = {}; realtimeSessionSoul = "default"; };
-globalThis.api = { tips, utteranceLanguage, enqueueAppMessage, withdrawAppMessage, closeAppMessage, resetAppMessages, considerPersonaOffer,
+const startSoul = (language, { chosen = null, search = "", allowed = true } = {}) => {
+  browser = language; stored = chosen ? { [PERSONA_STORAGE_KEY]: chosen } : {}; window.location.search = search; languageDefaultSoulAllowed = allowed;
+  return soulPreference();
+};
+globalThis.api = { tips, startSoul, utteranceLanguage, enqueueAppMessage, withdrawAppMessage, closeAppMessage, resetAppMessages, considerPersonaOffer,
   personasToOffer, advance, shown, reset, drawn: () => drawn, logs, stored: () => stored,
   setBusy: (value) => { busy = value; }, setSoul: (slug) => { realtimeSessionSoul = slug; }, P: APP_MESSAGE_PRIORITY };`;
-const sandbox = { console };
+const sandbox = { console, URLSearchParams };
 vm.createContext(sandbox);
 vm.runInContext(code, sandbox);
 const api = sandbox.api;
@@ -165,7 +174,7 @@ api.reset();
 api.considerPersonaOffer("Who directed Les Quatre Cents Coups?");
 check("English persona, English question: nothing", api.shown(), null);
 api.considerPersonaOffer("Quels films a réalisés Agnès Varda ?");
-check("English persona, French question", [api.shown(), api.drawn()?.actions.map((action) => action.label)], ["persona-offer-fr", ["Brise", "Sillage"]]);
+check("English persona, French question", [api.shown(), api.drawn()?.actions.map((action) => action.label)], ["persona-offer-fr", ["Tout le cinéma"]]);
 api.considerPersonaOffer("Which one is the oldest?");
 check("back to English: withdrawn", api.shown(), null);
 api.considerPersonaOffer("Et lequel est le plus ancien ?");
@@ -239,6 +248,13 @@ check("off: nothing", api.shown(), null);
 tips.setTipsEnabled(true);
 tips.turn();
 check("switched on again", api.shown() !== null, true);
+
+api.reset();
+check("English browser: the server's default", api.startSoul("en"), null);
+check("French browser, nothing chosen: the French companion", api.startSoul("fr"), "companion-fr");
+check("a choice wins", api.startSoul("fr", { chosen: "scholar" }), "scholar");
+check("so does the URL", api.startSoul("fr", { search: "?soul=default" }), "default");
+check("and a deployment with its own persona", api.startSoul("fr", { allowed: false }), null);
 
 console.log(`${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

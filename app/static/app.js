@@ -1829,7 +1829,18 @@ function storeSoulPreference(slug) {
   sessionSoulOverride = slug;
 }
 
+// The persona of a browser set to French, as long as nobody has chosen one: the default companion
+// with a French voice. Not stored: it follows the browser, and any choice wins over it.
+const FRENCH_DEFAULT_SOUL = "companion-fr";
+// False once /souls says that this deployment answers with a persona of its own (AGENT_SOUL).
+let languageDefaultSoulAllowed = true;
+
 function soulPreference() {
+  return chosenSoul() || (languageDefaultSoulAllowed && browserLanguage() === "fr" ? FRENCH_DEFAULT_SOUL : null);
+}
+
+// What the user, or the URL, has asked for.
+function chosenSoul() {
   const chosen = sessionSoulOverride || storedSoulPreference();
   if (chosen) {
     return chosen;
@@ -13706,6 +13717,7 @@ async function loadActivePersona() {
     // guess: `body.default` carries the RESOLVED slug, not the literal "default"
     // (VOICE-AGENT-118). Deducing "no parameter, therefore default" would show the wrong face
     // on any deployment that sets AGENT_SOUL.
+    languageDefaultSoulAllowed = (body.default || "default") === "default";
     const wanted = soulPreference() || body.default;
     const match =
       souls.find((soul) => soul.slug === wanted) ||
@@ -13745,6 +13757,12 @@ let personaIntroAudio = null;
 function personaDisplayName(persona) {
   // Labels carry a note for the reader of /souls ("Chatterbox (test persona)"): not for a button.
   return String(persona.label || persona.slug).replace(/\s*\(.*\)\s*$/, "");
+}
+
+// On a button of a message in the persona's own language. "French cinema, Brise" in Settings: here
+// everything around already says French.
+function personaOfferLabel(persona) {
+  return persona.slug === FRENCH_DEFAULT_SOUL ? "Tout le cinéma" : personaDisplayName(persona).split(",").pop().trim();
 }
 
 function renderPersonaPicker(souls, activeSlug) {
@@ -14076,7 +14094,8 @@ function conversationPersona() {
     || activePersona;
 }
 
-// Two at most: all of them when there are two, else the last one used on this device and the default.
+// Two at most: all of them when there are two, else the last one used on this device and the
+// generalist of that language.
 function personasToOffer(language) {
   const candidates = personaCatalog.filter((soul) => soul.language === language);
   if (candidates.length <= 2) return candidates;
@@ -14086,7 +14105,7 @@ function personasToOffer(language) {
   } catch (_error) {
     // Blocked storage: the default alone.
   }
-  const slugs = [...new Set([last, personaServerDefault, "default"])];
+  const slugs = [...new Set([last, ...(language === "fr" ? [FRENCH_DEFAULT_SOUL] : [personaServerDefault, "default"])])];
   return slugs.map((slug) => candidates.find((soul) => soul.slug === slug)).filter(Boolean).slice(0, 2);
 }
 
@@ -14117,14 +14136,13 @@ function considerPersonaOffer(text) {
     lang: language,
     title: french ? "Continuer en français ?" : "Continue in English?",
     text: french
-      ? "Avec une voix française, spécialiste du cinéma français."
+      ? "Avec une voix française."
       : "With an English-speaking voice.",
     dismissLabel: french ? "Non merci" : "No thanks",
     isEligible: () => conversationPersona()?.language !== language,
     actions: personas.map((persona) => ({
       id: persona.slug,
-      // "French cinema, Brise" in Settings; here the title already says French.
-      label: personaDisplayName(persona).split(",").pop().trim(),
+      label: personaOfferLabel(persona),
       image: appUrl(persona.avatar),
       run: () => switchConversationPersona(persona),
     })),
@@ -14487,8 +14505,8 @@ function welcomeTexts(language, usd) {
       askTitle: "Posez votre première question",
       askText: "Ouvrez le micro et dites par exemple :",
       askNoVoice: "Le micro n'est pas disponible dans ce navigateur. Écrivez par exemple :",
-      personaText: (present) => "Qui vous répond ? Brise et Sillage ont une voix française et parlent surtout de cinéma "
-        + `francophone. ${present} couvre tout le cinéma, avec une voix anglophone.`,
+      personaText: (english) => "Qui vous répond ? Trois voix françaises : une pour tout le cinéma, et Brise et Sillage, "
+        + `spécialistes du cinéma francophone. ${english} a une voix anglophone.`,
       personaLabel: "Qui vous répond",
       mic: "Ouvrir le micro",
       run: "Lancer cet exemple",
@@ -14706,14 +14724,14 @@ function renderWelcomeAsk(form, t) {
       const image = document.createElement("img");
       image.src = appUrl(persona.avatar);
       image.alt = "";
-      button.append(image, welcomeElement("span", "", personaDisplayName(persona).split(",").pop().trim()));
+      button.append(image, welcomeElement("span", "", personaOfferLabel(persona)));
       button.addEventListener("click", () => {
         choosePersona(persona.slug);  // saved, and introduces itself aloud
         group.querySelectorAll("button").forEach((other) => other.setAttribute("aria-checked", String(other === button)));
       });
       return button;
     }));
-    form.append(welcomeElement("p", "welcomeText", t.personaText(personaDisplayName(activePersona))), group);
+    form.append(welcomeElement("p", "welcomeText", t.personaText(personaDisplayName(personas.at(-1)))), group);
   }
   const run = () => {
     closeWelcome("example");
@@ -14734,13 +14752,14 @@ function renderWelcomeAsk(form, t) {
   return voice ? microphone : run;
 }
 
-// A French browser whose persona speaks English, and nobody has chosen one yet: the two French
-// personas and the present one, which stays unless another is clicked.
+// A French browser, and nobody has chosen a persona yet: the French ones, the one already in place
+// first, then the default English-speaking one.
 function welcomePersonas() {
-  if (browserLanguage() !== "fr" || soulPreference() || sessionRunning || activePersona?.language !== "en") return [];
-  const french = personasToOffer("fr");
-  if (!french.length) return [];
-  return [...french, activePersona];
+  if (browserLanguage() !== "fr" || chosenSoul() || sessionRunning) return [];
+  const french = personaCatalog.filter((soul) => soul.language === "fr")
+    .sort((a, b) => (b.slug === FRENCH_DEFAULT_SOUL) - (a.slug === FRENCH_DEFAULT_SOUL));
+  const english = personaCatalog.find((soul) => soul.slug === personaServerDefault && soul.language === "en");
+  return french.length && english ? [...french, english] : [];
 }
 
 function offerWelcome() {

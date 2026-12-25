@@ -109,7 +109,7 @@ def contracts(module, root, baseline):
             failures.append(description)
 
     check(default_snapshot(module, root) == baseline, "default instructions or default/core bytes changed")
-    check(set(module.AGENT_SOULS) == {"default", "video-store", "scholar", "chatterbox", "french-brise", "french-sillage"}, "exactly six personas are selectable")
+    check(set(module.AGENT_SOULS) == {"default", "video-store", "scholar", "chatterbox", "french-brise", "french-sillage", "companion-fr"}, "exactly seven personas are selectable")
     with patch.object(module, "BYOK_REQUIRED", True):
         check(set(module._read_agent_souls()) == set(module.AGENT_SOULS), "the demo offers the same personas")
         read_soul = module._read_soul
@@ -118,11 +118,13 @@ def contracts(module, root, baseline):
     for slug in module.AGENT_SOULS:
         check((module.FRENCH_CINEMA_SEARCH_SCOPE in assembled(module, root, "voice", slug)) == slug.startswith("french-"),
               f"{slug}: French-language search scope only for the two specialists")
-    for slug, voice in (("french-brise", "brise"), ("french-sillage", "sillage")):
+    for slug, voice in (("french-brise", "brise"), ("french-sillage", "sillage"), ("companion-fr", "brise")):
         check(module.resolve_soul(slug).voice == voice and voice in module.SUPPORTED_VOICES, f"{slug} speaks {voice}")
         check(module.resolve_soul(slug).language == "fr", f"{slug} is offered to French speakers")
         check("speak french by default" in module.resolve_soul(slug).prose.lower(), f"{slug} speaks French by default")
     check(all(module.resolve_soul(slug).language == "en" for slug in ("default", "video-store", "scholar", "chatterbox")), "the four others are English personas")
+    for section in ("You are a perceptive cinema companion:", "Answer the question, then point to one revealing detail", "Sound like a friend who has noticed something"):
+        check(section in module.resolve_soul("default").prose and section in module.resolve_soul("companion-fr").prose, "companion-fr is the default character in French")
     expected_ranges = {"video-store": {"voice": "three to five", "text": "three to five", "brief": "three to five", "deep": "six to nine"}, "scholar": {"voice": "four to seven", "text": "four to seven", "brief": "four to seven", "deep": "eight to twelve"}, "chatterbox": {"voice": "twelve to eighteen", "text": "twelve to eighteen", "brief": "eight to twelve", "deep": "sixteen to twenty-four"}}
     expected_ranges |= {slug: dict(expected_ranges["video-store"]) for slug in ("french-brise", "french-sillage")}
     forbidden = ["Default to concise answers.", "return to concise answers", "respond in a short spoken summary by default", "then stop."]

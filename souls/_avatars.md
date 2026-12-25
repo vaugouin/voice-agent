@@ -27,6 +27,7 @@ so identity is carried by three signals only, and each persona must differ on al
 | `chatterbox` | leaning forward, one hand open and wide | bright orange | mug held aloft |
 | `french-brise` | turned, one arm raised beside the head | raspberry pink over white | blank clapperboard |
 | `french-sillage` | square, arms folded around the object | white with bold navy stripes | round film can |
+| `companion-fr` | seated upright, both arms around the object | sunflower yellow | open blank notebook |
 
 The masters are square because the badge is a circle. Corners are empty paper by design
 (`Composition safe for a circular crop`), so the circular mask costs nothing. They are **not**
@@ -71,5 +72,6 @@ Aspect ratio 1:1.
   recorded in `SOUL.md` is the one that matches the rendered image ("forties"). To confirm.
 - `french-brise` and `french-sillage` were added on 2026-12-24 with `gpt-image-2.6-sunburst`
   (OpenAI images API, 1024x1024, quality high), style lock 1 and the description of each file.
+- `companion-fr` was added on 2026-12-25 with the same model and settings.
 - If the style lock changes, bump `PERSONA_STYLE_VERSION`, regenerate **all four** in one
   session, and re-check the three identity signals above still separate cleanly.
