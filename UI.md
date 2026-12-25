@@ -652,7 +652,7 @@ The waiting screen (VOICE-AGENT-186):
 - It lives inside `#resultsContent`, so any render (result, failure, detail) replaces it. The full-size view opened by clicking the thumbnail (`openLookAttachmentViewer`) lives on `document.body` and is not touched by renders: if the user opened it, it stays when the result arrives.
 - Typed path exit: when the turn ends and the waiting screen is still the only content (text-only answer, `/text-chat` error), `dismissPendingTurn()` removes it and hides `#resultsPanel`.
 - Typed path failure guard: once the waiting screen is painted, `searchFailedWithNothingToShow()` gets `hadContent: false`, so a failed search renders its sentence instead of leaving the waiting screen orphaned.
-- Known limit, voice path: when VOICE-AGENT-185 withholds a failed search after the waiting screen was painted, the waiting screen stays until the model's next tool call (the measured case is the re-route to a detail tool).
+- Voice path exit (VOICE-AGENT-290): the waiting screen wipes the page before the search has answered, so `setLoadingResults()` keeps that page (`pageBehindPendingTurn`: the DOM nodes, the search and detail state, the scroll offset) and `restorePageBehindPendingTurn()` puts it back when VOICE-AGENT-185 withholds a failed search. Before 2.3.3 `Searching…` stayed up until the model's next tool call, for good when the model answered from its context. A second search started before the first has answered keeps the first one's page.
 
 Repeated render stability:
 
@@ -669,7 +669,7 @@ Failed search, no repaint (VOICE-AGENT-142, extended to voice by VOICE-AGENT-185
 - `ok` and `empty_result` render normally. `empty_result` is a real answer to a real query ("no film matches") and must be shown; a failure never represented the question, so it has nothing to show.
 - **Both paths, since VOICE-AGENT-185.** VOICE-AGENT-142 had applied this to the typed path only, reasoning that on the typed path the server pre-executes a search per message whereas in voice the model chooses to search, so a voice failure was meaningful. Measured on 2026-09-22, the model chooses wrong in a recognisable way: a follow-up naming no entity ("who are the actors?") goes to the search, fails, and wipes the film the user was looking at for the three seconds it takes the model to re-route to the detail tool. The model still receives the full output and its diagnostic, so nothing changes for grounding or recovery.
 - The guard does not apply when there was nothing on screen to preserve: on a cold start the failure renders its answer block as before, otherwise a first failed question would leave a blank panel and no word at all. The typed path reads `#resultsPanel.hidden` at decision time; the voice path cannot, because `setLoadingResults()` has already unhidden the panel at tool-call start (VOICE-AGENT-146), so it captures the answer **before** that wipe and passes it to the guard.
-- Each skip emits a `forced_search_render_skipped` log entry (`source` (`voice` or `text`), `reason`, `result_count`, `error`, and `forced` on the typed path), so a log harvest can tell a deliberately preserved screen from one that failed to update, and can read the upstream error that was withheld.
+- Each skip emits a `forced_search_render_skipped` log entry (`source` (`voice` or `text`), `restored` on the voice path (the page was put back), `reason`, `result_count`, `error`, and `forced` on the typed path), so a log harvest can tell a deliberately preserved screen from one that failed to update, and can read the upstream error that was withheld.
 
 Failure sentences (VOICE-AGENT-185):
 
@@ -1269,7 +1269,7 @@ After an answer, about five seconds after the voice has stopped, one thing the a
 
 | Tip | When | Button | Known, so never shown, once the user has |
 |---|---|---|---|
-| `tip-follow-up` | a list of films or series on screen | asks "And which one is the oldest?" | asked a question with a list on screen |
+| `tip-follow-up` | a list of films or series on screen, from a search with words | labelled "And which one is the oldest?", sends the search on screen followed by ": which one is the oldest?", because the search API has no memory | asked a question with a list on screen |
 | `tip-card` | the same, drawn as posters | opens the first poster | clicked a card |
 | `tip-view` | second result with view chips | switches to the most telling other form | clicked a chip or asked for a form |
 | `tip-awards` | three questions, all answered with films, series or persons | asks "Which films won the Palme d'Or?" | asked about an award |

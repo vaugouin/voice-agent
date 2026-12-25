@@ -3463,6 +3463,11 @@ function setLoadingResults(query, uiLanguage = "", { imageUrl = "", question = "
     autoPagesLoaded = 0;
     return;
   }
+  // A second search started before the first has answered finds the waiting screen, not a page:
+  // the page to give back is still the one the first search replaced.
+  if (!pendingTurnOnScreen()) {
+    pageBehindPendingTurn = resultsPanel.hidden ? null : captureResultsPage();
+  }
   resultsPanel.hidden = false;
   clearActiveSpokenCard();
   assistantSpokenHighlightBuffer = "";
@@ -3509,6 +3514,59 @@ function buildPendingTurnBlock({ imageUrl = "", question = "" } = {}) {
 function pendingTurnOnScreen() {
   return resultsContent.childElementCount === 1
     && resultsContent.firstElementChild?.classList.contains("pendingTurn");
+}
+
+// The page the waiting screen replaced. A voice search that fails is not drawn, so that the page on
+// screen stays (searchFailedWithNothingToShow), but the waiting screen has already wiped that page:
+// without this copy "Searching…" stayed up for good (measured on the demo on 2026-12-25: a
+// follow-up refused by the API in 8 s, the screen still waiting nine minutes later). The nodes
+// themselves are kept, not a description to redraw, so the cards, the chosen form, the open
+// sections and the pages already loaded come back as they were.
+let pageBehindPendingTurn = null;
+
+function captureResultsPage() {
+  return {
+    nodes: [...resultsContent.childNodes],
+    signature: currentPageViewSignature,
+    searchState: currentSearchState,
+    detailState: currentDetailState,
+    slideshowViewers: activeSlideshowViewers,
+    slideshowState: captureSlideshowState(),
+    loadMoreHidden: loadMoreButton.hidden,
+    endHidden: resultsEnd.hidden,
+    autoPagesLoaded,
+    scrollY: window.scrollY || document.documentElement.scrollTop || 0,
+  };
+}
+
+// Was there a page to go back to, before the search that is about to start?
+function resultsPageOnScreen() {
+  return !resultsPanel.hidden && (!pendingTurnOnScreen() || Boolean(pageBehindPendingTurn));
+}
+
+// Gives back the page the waiting screen replaced. Does nothing once a render has replaced the
+// waiting screen: that render is newer.
+function restorePageBehindPendingTurn() {
+  const page = pageBehindPendingTurn;
+  if (!page || !pendingTurnOnScreen()) {
+    return false;
+  }
+  pageBehindPendingTurn = null;
+  clearResultsContent();
+  resultsContent.append(...page.nodes);
+  currentPageViewSignature = page.signature;
+  currentSearchState = page.searchState;
+  currentDetailState = page.detailState;
+  activeSlideshowViewers = page.slideshowViewers;
+  loadMoreButton.hidden = page.loadMoreHidden;
+  resultsEnd.hidden = page.endHidden;
+  autoPagesLoaded = page.autoPagesLoaded;
+  // A slideshow stops by itself when its viewer leaves the document.
+  Object.entries(page.slideshowState || {}).forEach(([kind, state]) => {
+    if (state.running) activeSlideshowViewers.get(kind)?.resume?.();
+  });
+  restoreScrollPosition(page);
+  return true;
 }
 
 // The typed path's exit (VOICE-AGENT-186). /text-chat may answer from its context with no tool at
@@ -10711,6 +10769,7 @@ function buildSwipeImageViewer(record, {
 
   activeSlideshowViewers.set(kind, {
     getState: () => ({ index, running: Boolean(slideshowTimer) }),
+    resume: () => setSlideshowRunning(true),
   });
 
   previous.addEventListener("click", (event) => {
@@ -14312,6 +14371,15 @@ function resetTips() {
   tipConversation = newTipConversation();
 }
 
+// The search on screen, then what is asked of it, in one question that stands alone. The search API
+// has no memory and the voice model must send the question word for word: a bare "And which one is
+// the oldest?" comes back with "Which items would you like me to compare?" (demo, 2026-12-25).
+// Empty when the search on screen has no words, a photo for example.
+function tipFollowUpQuestion(followUp) {
+  const search = String(currentSearchState?.query || "").trim().replace(/[\s?!.,:;…]+$/, "");
+  return search ? `${search}${followUp}` : "";
+}
+
 // The rows of a list of films or series on screen, else an empty list.
 function tipListOnScreen() {
   if (resultsPanel.hidden || !t2sView?.body?.isConnected) return [];
@@ -14364,16 +14432,17 @@ function tipCandidates(french) {
   const chips = t2sView?.body?.isConnected && !resultsPanel.hidden ? t2sView.chips : [];
   const otherView = TIP_VIEW_ORDER.find((rep) => chips.includes(rep) && rep !== t2sView.rep);
   const first = rows[0]?.data || rows[0];
-  const ask = (question) => ({ label: question, asks: true, run: () => runShowcaseQuestion(question) });
+  const ask = (label, question = label) => ({ label, asks: true, run: () => runShowcaseQuestion(question) });
   const say = (fr, en) => (french ? fr : en);
+  const oldest = tipFollowUpQuestion(say(" : lequel est le plus ancien ?", ": which one is the oldest?"));
   return [
     {
       name: "follow-up",
-      when: Boolean(view),
+      when: Boolean(view && oldest),
       title: say("Continuez sur cette liste", "Keep going from this list"),
-      text: say("Je garde le fil : posez la question suivante sans tout répéter.",
-        "I keep track: ask the next question without repeating everything."),
-      action: ask(say("Et lequel est le plus ancien ?", "And which one is the oldest?")),
+      text: say("Une question sur ces titres ? Reprenez la recherche et ajoutez-la.",
+        "A question about these titles? Repeat the search and add it."),
+      action: ask(say("Et lequel est le plus ancien ?", "And which one is the oldest?"), oldest),
     },
     {
       name: "card",
@@ -19463,7 +19532,7 @@ async function handleFunctionCall(item) {
   clientLog("tool_call_start", { name: item.name, args, call_id: item.call_id });
   // VOICE-AGENT-185: read BEFORE setLoadingResults() clears the panel, because it is the only
   // moment at which "was the user looking at something" still has an answer.
-  const hadResultsOnScreen = !resultsPanel.hidden;
+  const hadResultsOnScreen = resultsPageOnScreen();
   // A model's detail look-up in the turn of a several-row search leaves that result on screen.
   const keepSearchOnScreen = item.name !== "query_text2sql" && detailCallKeepsSearchOnScreen({
     search: searchOnScreen,
@@ -19529,9 +19598,11 @@ async function handleFunctionCall(item) {
       // the film that was on screen and put an engine message in its place, for the three
       // seconds it took the model to re-route itself to get_movie_detail.
       if (searchFailedWithNothingToShow(output, { hadContent: hadResultsOnScreen })) {
+        const restored = restorePageBehindPendingTurn();
         clientLog("forced_search_render_skipped", {
           source: "voice",
           call_id: item.call_id,
+          restored,
           reason: searchDiagnosticReason(output),
           result_count: Number(output.result_count || 0),
           error: searchErrorText(output),
