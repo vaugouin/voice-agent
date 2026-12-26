@@ -5770,7 +5770,7 @@ async def get_episode_detail(
 
 
 @app.get("/tool/samples")
-async def get_samples(ui_language: str = "en", set: str = "sample") -> dict[str, Any]:
+async def get_samples(ui_language: str = "en", set: str = "sample", simulate: bool = True) -> dict[str, Any]:
     """Proxy the upstream text2sql /samples endpoint.
 
     Returns the curated tree of suggested sample questions (each with its parsed
@@ -5781,6 +5781,11 @@ async def get_samples(ui_language: str = "en", set: str = "sample") -> dict[str,
     ``set`` is forwarded to the upstream: "sample" (all IS_SAMPLE) or "showcase"
     (the curated IS_SHOWCASE picks for the advisor home screen). The launch showcase
     requests "showcase".
+
+    On the demo (``BYOK_REQUIRED``) only the questions the API answers from its SQL cache are
+    returned (``cached=true`` upstream): an example shown to a visitor who pays with their own key
+    must not make them pay for a new SQL generation, nor fail. ``simulate=false`` leaves the
+    previews out, for the example questions of the welcome and of the tips.
     """
     samples_url = f"{text2sql_base_url()}/samples"
     resolved_language = normalize_ui_language(ui_language)
@@ -5789,7 +5794,12 @@ async def get_samples(ui_language: str = "en", set: str = "sample") -> dict[str,
             response = await client.get(
                 samples_url,
                 headers=text2sql_headers(),
-                params={"ui_language": resolved_language, "set": set},
+                params={
+                    "ui_language": resolved_language,
+                    "set": set,
+                    "simulate": "true" if simulate else "false",
+                    "cached": "true" if BYOK_REQUIRED else "false",
+                },
             )
         except httpx.HTTPError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc

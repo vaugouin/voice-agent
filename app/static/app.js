@@ -14315,6 +14315,44 @@ function deliverPersonaHandover() {
 }
 
 // ---------------------------------------------------------------------------------------
+// Example questions of the welcome and of the tips. Each must be one the server lists in
+// GET /tool/samples: on the demo that list holds only questions the search API answers from its
+// cache, so an example never makes the visitor pay for a new SQL generation. Never write an example
+// question into the page without passing through exampleQuestionsAmong(): the text must be the
+// evaluation's, to the letter, or the cache does not find it.
+// ---------------------------------------------------------------------------------------
+const exampleQuestions = new Map();      // language -> questions listed by the server
+const exampleQuestionLoads = new Map();  // language -> request in flight or done
+
+function loadExampleQuestions(language) {
+  if (!exampleQuestionLoads.has(language)) {
+    const url = new URL(appUrl("tool/samples"));
+    url.searchParams.set("ui_language", language);
+    url.searchParams.set("set", "showcase");
+    url.searchParams.set("simulate", "false");
+    exampleQuestionLoads.set(language, fetch(url.toString())
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+      .then((data) => {
+        exampleQuestions.set(language, flattenSampleTree(data.categories).map((sample) => sample.question).filter(Boolean));
+      })
+      .catch((error) => {
+        exampleQuestionLoads.delete(language);  // tried again at the next need
+        log("example questions load error", error.message);
+      }));
+  }
+  return exampleQuestionLoads.get(language);
+}
+
+// The preferred questions the server lists, completed with other short ones when `count` is not
+// reached. Empty when the list could not be read: no example rather than one out of the cache.
+function exampleQuestionsAmong(language, preferred, count = 0) {
+  const listed = exampleQuestions.get(language) || [];
+  const kept = preferred.filter((question) => listed.includes(question));
+  const others = listed.filter((question) => !kept.includes(question) && question.length <= 60);
+  return kept.concat(others.slice(0, Math.max(0, count - kept.length)));
+}
+
+// ---------------------------------------------------------------------------------------
 // Tips for a newcomer (VOICE-AGENT-287): after an answer, once everybody is silent, one thing the
 // app can do and this user has not found yet, with a button that does it. At most one per answer,
 // TIP_MAX_PER_CONVERSATION per conversation, each once per device, and none for what the user has
@@ -14383,15 +14421,6 @@ function resetTips() {
   tipConversation = newTipConversation();
 }
 
-// The search on screen, then what is asked of it, in one question that stands alone. The search API
-// has no memory and the voice model must send the question word for word: a bare "And which one is
-// the oldest?" comes back with "Which items would you like me to compare?" (demo, 2026-12-25).
-// Empty when the search on screen has no words, a photo for example.
-function tipFollowUpQuestion(followUp) {
-  const search = String(currentSearchState?.query || "").trim().replace(/[\s?!.,:;…]+$/, "");
-  return search ? `${search}${followUp}` : "";
-}
-
 // The rows of a list of films or series on screen, else an empty list.
 function tipListOnScreen() {
   if (resultsPanel.hidden || !t2sView?.body?.isConnected) return [];
@@ -14403,10 +14432,10 @@ function noteTipQuestion({ spoken = false } = {}) {
   clearTimeout(tipTimer);
   // The conversation has moved on: a tip about the previous answer goes with it.
   if (appMessageShown?.id.startsWith("tip-")) closeAppMessage("next_question");
-  if (tipListOnScreen().length) learnTip("follow-up");
   if (spoken) learnTip("voice");
   else tipConversation.typed += 1;
   tipConversation.questions += 1;
+  void loadExampleQuestions(activeUiLanguage);  // for the tip that suggests a question
 }
 
 function noteTipSearch(upstream) {
@@ -14444,18 +14473,13 @@ function tipCandidates(french) {
   const chips = t2sView?.body?.isConnected && !resultsPanel.hidden ? t2sView.chips : [];
   const otherView = TIP_VIEW_ORDER.find((rep) => chips.includes(rep) && rep !== t2sView.rep);
   const first = rows[0]?.data || rows[0];
-  const ask = (label, question = label) => ({ label, asks: true, run: () => runShowcaseQuestion(question) });
+  const ask = (question) => ({ label: question, asks: true, run: () => runShowcaseQuestion(question) });
   const say = (fr, en) => (french ? fr : en);
-  const oldest = tipFollowUpQuestion(say(" : lequel est le plus ancien ?", ": which one is the oldest?"));
+  // No tip builds a question from the search on screen ("...: which one is the oldest?"): such a
+  // question is never in the cache.
+  const [award] = exampleQuestionsAmong(french ? "fr" : "en",
+    [say("Qui a remporté l'Oscar de la meilleure actrice en 1982 ?", "Who won the Academy Award for Best Actress in 1982?")]);
   return [
-    {
-      name: "follow-up",
-      when: Boolean(view && oldest),
-      title: say("Continuez sur cette liste", "Keep going from this list"),
-      text: say("Une question sur ces titres ? Reprenez la recherche et ajoutez-la.",
-        "A question about these titles? Repeat the search and add it."),
-      action: ask(say("Et lequel est le plus ancien ?", "And which one is the oldest?"), oldest),
-    },
     {
       name: "card",
       when: Boolean(view && [...T2S_GRID_REPRESENTATIONS, "cover-flow"].includes(view.rep) && detailRequestFromRecord(first)),
@@ -14476,11 +14500,11 @@ function tipCandidates(french) {
     },
     {
       name: "awards",
-      when: tipConversation.questions >= 3 && tipConversation.entities.length > 0
+      when: Boolean(award) && tipConversation.questions >= 3 && tipConversation.entities.length > 0
         && tipConversation.entities.every((entity) => ["movie", "serie", "person"].includes(entity)),
       title: say("Je connais aussi les récompenses", "I know the awards too"),
       text: say("Palmes, Oscars, César : demandez qui les a gagnés.", "Palme d'Or, Oscars, César: ask who won them."),
-      action: ask(say("Quels films ont gagné la Palme d'or ?", "Which films won the Palme d'Or?")),
+      action: ask(award),
     },
     {
       name: "voice",
@@ -14560,8 +14584,8 @@ function welcomeTexts(language, usd) {
       introTitle: "Parlez cinéma avec moi",
       introText: "Posez vos questions sur les films, les séries et ceux qui les font, à voix haute ou par écrit. "
         + "Je vous réponds en parlant, et les affiches, les classements et les fiches s'affichent à l'écran.",
-      examples: ["Quels films a réalisés Agnès Varda ?", "Montre-moi les meilleurs thrillers des années soixante-dix",
-        "Qui a joué James Bond ?"],
+      examples: exampleQuestionsAmong("fr", ["Quels acteurs ont joué le Joker ?", "Quels sont les meilleurs films romantiques ?",
+        "Quels sont les 10 films Pixar qui ont rapporté le plus d'argent ?"], 3),
       begin: "Commencer",
       look: "Regarder d'abord",
       keyTitle: "Votre clé OpenAI",
@@ -14602,7 +14626,8 @@ function welcomeTexts(language, usd) {
     introTitle: "Talk movies with me",
     introText: "Ask about films, series and the people who make them, out loud or in writing. "
       + "I answer by voice, and posters, rankings and details appear on screen.",
-    examples: ["Show me the best thrillers of the seventies", "What films did Agnès Varda direct?", "Who played James Bond?"],
+    examples: exampleQuestionsAmong("en", ["Which actors have played the Joker?", "What are the best romance movies?",
+      "Which 10 Pixar films made the most money?"], 3),
     begin: "Get started",
     look: "Look around first",
     keyTitle: "Your OpenAI key",
@@ -14789,8 +14814,11 @@ function renderWelcomeKey(form, t) {
 function renderWelcomeAsk(form, t) {
   const voice = !realtimeUnavailableReason();
   const example = t.examples[0];
-  form.append(welcomeElement("p", "welcomeText", voice ? t.askText : t.askNoVoice),
-    welcomeElement("p", "welcomeSay", example));
+  // Without the server's list there is no example to give: the buttons alone.
+  if (example) {
+    form.append(welcomeElement("p", "welcomeText", voice ? t.askText : t.askNoVoice),
+      welcomeElement("p", "welcomeSay", example));
+  }
   const personas = welcomePersonas();
   if (personas.length) {
     welcomePersonaAsked = true;
@@ -14827,10 +14855,9 @@ function renderWelcomeAsk(form, t) {
     // From the menu a session may already be listening: the switch would close the microphone.
     if (!(sessionRunning && userMicrophoneOpen)) toggleMicrophone();
   };
-  form.append(voice
-    ? welcomeActions([t.mic], [t.run, run], [t.type, type])
-    : welcomeActions([t.run], [t.type, type]));
-  return voice ? microphone : run;
+  const choices = [...(voice ? [[t.mic, microphone]] : []), ...(example ? [[t.run, run]] : []), [t.type, type]];
+  form.append(welcomeActions(...choices));
+  return choices[0][1];
 }
 
 // A French browser, and nobody has chosen a persona yet: the French ones, the one already in place
@@ -14843,7 +14870,8 @@ function welcomePersonas() {
   return french.length && english ? [...french, english] : [];
 }
 
-function offerWelcome() {
+async function offerWelcome() {
+  await loadExampleQuestions(browserLanguage());
   enqueueAppMessage({
     id: "welcome",
     priority: APP_MESSAGE_PRIORITY.welcome,
@@ -14865,7 +14893,7 @@ function setupWelcome() {
   });
   document.querySelector("#appMenuWelcomeButton")?.addEventListener("click", () => {
     closeAppMenu({ restoreFocus: false });
-    openWelcome();
+    void loadExampleQuestions(browserLanguage()).then(() => openWelcome());
   });
 }
 

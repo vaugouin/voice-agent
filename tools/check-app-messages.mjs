@@ -67,7 +67,11 @@ const runShowcaseQuestion = (question) => asked.push(question);
 const showRecordDetail = async (record) => { learnTip("card"); asked.push(record.ID_MOVIE); };
 const switchText2SqlRepresentation = (rep) => { t2sView.rep = rep; };
 const toggleMicrophone = () => { userMicrophoneOpen = true; };
-${region("// Tips for a newcomer (VOICE-AGENT-287)", "// Welcome of a first visit")}
+const log = () => {};
+const flattenSampleTree = (categories) => categories.map((question) => ({ question }));
+let fetch = () => new Promise(() => {});  // the server's list never arrives, unless a check gives one
+class URL { constructor(text) { this.text = text; this.searchParams = { set() {} }; } toString() { return this.text; } }
+${region("const exampleQuestions = new Map()", "// Welcome of a first visit")}
 // One question and its answer, up to the moment a tip may appear.
 function turn({ entity = "movie", chips = ["card-grid", "cover-flow", "table"], extraction = {}, spoken = false, rows = 3, query = "Best thrillers of the seventies?" } = {}) {
   noteTipQuestion({ spoken });
@@ -82,6 +86,8 @@ function turn({ entity = "movie", chips = ["card-grid", "cover-flow", "table"], 
 const tips = { turn, learnTip, setTipsEnabled, tipsEnabled, asked: () => asked, view: () => t2sView.rep,
   set: (values) => { if ("busy" in values) backendBusy = values.busy; if ("draft" in values) questionInput.value = values.draft;
     if ("language" in values) activeUiLanguage = values.language; },
+  examples: (language, questions) => exampleQuestions.set(language, questions), among: exampleQuestionsAmong,
+  load: loadExampleQuestions, setFetch: (value) => { fetch = value; },
   newConversation: () => { resetAppMessages(); resetTips(); t2sView = null; },
   fresh: () => { reset(); tipsLearned.clear(); resetTips(); t2sView = null; asked = []; userMicrophoneOpen = false; activeUiLanguage = "en"; } };
 const shown = () => drawn?.id ?? null;
@@ -198,29 +204,38 @@ const { tips } = api;
 const click = () => { const action = api.drawn().actions[0]; api.closeAppMessage("action"); action.run(); };
 tips.fresh();
 tips.turn();
-check("first list: the follow-up tip", [api.shown(), api.drawn()?.actions[0].label], ["tip-follow-up", "And which one is the oldest?"]);
+check("first list: the poster tip", [api.shown(), api.drawn()?.actions[0].label], ["tip-card", "Open the first one"]);
 click();
-check("its button asks a question that stands alone", tips.asked(), ["Best thrillers of the seventies: which one is the oldest?"]);
-tips.turn();
-check("second answer: the poster tip", api.shown(), "tip-card");
-tips.turn();
-check("two per conversation", api.shown(), null);
-tips.newConversation();
-tips.turn();
-check("new conversation: each tip once per device", api.shown(), null);
 tips.turn();
 check("second result with chips: the other form", [api.shown(), api.drawn()?.actions[0].label], ["tip-view", "cover-flow"]);
 click();
 check("its button switches the form", tips.view(), "cover-flow");
 tips.turn();
-check("three questions on films: the awards", api.shown(), "tip-awards");
-api.closeAppMessage("timeout");
+check("two per conversation", api.shown(), null);
+tips.newConversation();
+tips.turn();
+check("new conversation: each tip once per device", api.shown(), null);
+tips.fresh();
+["card", "view", "voice"].forEach(tips.learnTip);
+tips.turn(); tips.turn(); tips.turn();
+check("no question to suggest while the server's list is unknown", api.shown(), null);
+tips.examples("en", ["Another question"]);
+tips.turn();
+check("nor when the server does not list it", api.shown(), null);
+const awardQuestion = "Who won the Academy Award for Best Actress in 1982?";
+tips.examples("en", ["Another question", awardQuestion]);
+tips.fresh();
+["card", "view"].forEach(tips.learnTip);
+tips.turn(); tips.turn(); tips.turn();
+check("three questions on films: the awards", [api.shown(), api.drawn()?.actions[0].label], ["tip-awards", awardQuestion]);
+click();
+check("its button asks the listed question, to the letter", tips.asked(), [awardQuestion]);
 tips.newConversation();
 tips.turn(); tips.turn(); tips.turn();
 check("three typed questions: the microphone", api.shown(), "tip-voice");
 
 tips.fresh();
-["follow-up", "card", "view"].forEach(tips.learnTip);
+["card", "view"].forEach(tips.learnTip);
 tips.turn(); tips.turn({ extraction: { Award_name1: "Oscar" } }); tips.turn({ spoken: true });
 check("award asked and voice used: nothing left to teach", api.shown(), null);
 
@@ -233,16 +248,12 @@ api.advance(3000);
 check("not while the user types", api.shown(), null);
 tips.set({ draft: "" });
 api.advance(1500);
-check("then once it is quiet", api.shown(), "tip-follow-up");
-
-tips.fresh();
-tips.turn({ query: "" });
-check("search without words: no follow-up to build", api.shown(), "tip-card");
+check("then once it is quiet", api.shown(), "tip-card");
 
 tips.fresh();
 tips.set({ language: "fr" });
 tips.turn();
-check("in French", api.drawn()?.actions[0].label, "Et lequel est le plus ancien ?");
+check("in French", api.drawn()?.actions[0].label, "Ouvrir la première");
 api.closeAppMessage("dismissed");
 tips.turn();
 api.closeAppMessage("dismissed");
@@ -253,6 +264,16 @@ check("off: nothing", api.shown(), null);
 tips.setTipsEnabled(true);
 tips.turn();
 check("switched on again", api.shown() !== null, true);
+
+check("examples: the preferred ones the server lists, then others",
+  tips.among("en", ["Not listed", awardQuestion], 2), [awardQuestion, "Another question"]);
+check("no list, no example", tips.among("fr", ["Quels acteurs ont joué le Joker ?"], 3), []);
+tips.setFetch(async () => ({ ok: false, status: 502 }));
+await tips.load("de");
+check("a failed list gives no example", tips.among("de", ["x"], 3), []);
+tips.setFetch(async () => ({ ok: true, json: async () => ({ categories: ["Frage"] }) }));
+await tips.load("de");
+check("and is asked again", tips.among("de", ["Frage"], 1), ["Frage"]);
 
 api.reset();
 check("English browser: the server's default", api.startSoul("en"), null);

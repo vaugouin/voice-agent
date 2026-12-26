@@ -1269,12 +1269,12 @@ After an answer, about five seconds after the voice has stopped, one thing the a
 
 | Tip | When | Button | Known, so never shown, once the user has |
 |---|---|---|---|
-| `tip-follow-up` | a list of films or series on screen, from a search with words | labelled "And which one is the oldest?", sends the search on screen followed by ": which one is the oldest?", because the search API has no memory | asked a question with a list on screen |
-| `tip-card` | the same, drawn as posters | opens the first poster | clicked a card |
+| `tip-card` | a list of films or series on screen, drawn as posters | opens the first poster | clicked a card |
 | `tip-view` | second result with view chips | switches to the most telling other form | clicked a chip or asked for a form |
-| `tip-awards` | three questions, all answered with films, series or persons | asks "Which films won the Palme d'Or?" | asked about an award |
+| `tip-awards` | three questions, all answered with films, series or persons | asks "Who won the Academy Award for Best Actress in 1982?" | asked about an award |
 | `tip-voice` | three typed questions, microphone closed | opens the microphone | spoken a question |
 
+- A question suggested by a tip, or by the welcome, is one of `GET /tool/samples` (`exampleQuestionsAmong()`), which on the demo lists only the questions the search API answers from its cache. When the list does not hold it, the tip is not offered. The tip that built a question from the search on screen ("...: which one is the oldest?") was removed on 2026-12-26: such a question is never in the cache.
 - One tip per answer, two per conversation, each once per device. Not while the agent works or speaks, nor while words are in the text field. The next question closes the tip on screen.
 - Language of the last question. In the demo, a button that asks a question states its cost on the visitor's key.
 - Two "No thanks" in a row switch the tips off; Settings, *Tips*, switches them on again. Closing by itself is not a refusal.
@@ -1294,6 +1294,7 @@ When the browser refuses the microphone, or finds none, the home screen comes ba
 | `key` | Demo only (`BYOK_REQUIRED`), without a key | Key field, "Remember", link to OpenAI, price of a spoken question; "Plus tard" / "Later" closes it |
 | `ask` | Always | Open the microphone, run the example, or type. Without microphone support, only the last two |
 
+- The three examples come from `GET /tool/samples` in the browser's language: the preferred ones it lists, completed with others. The welcome waits for that list; when it cannot be read, no example is shown and the "run the example" button is absent.
 - Nothing is required: closed without a key, the app asks for it at the first paid action, with the usual dialog.
 - The key goes through the same check as the key dialog (`checkOpenAIKey()`). A key accepted with missing models shows the warning and a "Continuer" / "Continue" button.
 - The price is the total of Settings when the page can compute it, else the total measured on 2026-12-23 ($0.09).
