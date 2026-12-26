@@ -209,9 +209,14 @@ def main() -> None:
     asked = {qid for s in sessions for qid in s["q"]}
     questions = [q for q in all_questions if q["id"] in asked]
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    # One column per arm, split by voice model when an arm ran several (gpt-live-1 vs gpt-live-1.1).
+    models_by_arm: dict[str, set[str]] = defaultdict(set)
+    for s in sessions:
+        models_by_arm[s["info"]["arm"]].add(s["info"].get("model", ""))
     by_arm: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for s in sessions:
-        by_arm[s["info"]["arm"]].append(s)
+        arm, model = s["info"]["arm"], s["info"].get("model", "")
+        by_arm[f"{arm} {model}" if len(models_by_arm[arm]) > 1 else arm].append(s)
     arms = sorted(by_arm)
 
     lines = [f"# Voice-layer bench, report of {stamp}", "",
