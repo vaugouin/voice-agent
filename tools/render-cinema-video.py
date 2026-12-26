@@ -51,8 +51,11 @@ JS_ANIMS = """() => document.getAnimations().map((a, i) => {
   return [i, Number(t.delay) || 0, Number.isFinite(t.endTime) ? t.endTime : 0];
 })"""
 JS_SET = """(ms) => { for (const a of document.getAnimations()) { a.pause(); a.currentTime = ms; } }"""
+# A picture is `complete` before it is decoded: without decode(), the first frames of a brick showed an empty
+# box in place of a large poster or portrait.
 JS_READY = """() => Promise.all(Array.from(document.querySelectorAll('#cinemaBrick img')).map((img) =>
-  img.complete ? Promise.resolve() : new Promise((r) => { img.onload = img.onerror = r; })))"""
+  (img.complete ? Promise.resolve() : new Promise((r) => { img.onload = img.onerror = r; }))
+    .then(() => (img.decode ? img.decode().catch(() => {}) : null))))"""
 JS_DROP_LEAVING = """() => document.querySelectorAll('#cinemaBrick .isLeaving').forEach((n) => n.remove())"""
 
 CREDITS_CSS = """
@@ -231,7 +234,8 @@ def encode(assets: Path, timeline: dict, entries: list, t0: int, t1: int, out_na
             yt.append(f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d} {title}" if s >= 3600 else f"{s // 60}:{s % 60:02d} {title}")
         if credits:
             s = end_all // 1000
-            yt.append(f"{s // 60}:{s % 60:02d} Credits")
+            label = "Générique" if (timeline["meta"].get("language") or "en").startswith("fr") else "Credits"
+            yt.append(f"{s // 60}:{s % 60:02d} {label}")
         (assets / "anim" / "chapters.txt").write_text("\n".join(ff) + "\n", encoding="utf-8")
         (assets / "chapters-youtube.txt").write_text("\n".join(yt) + "\n", encoding="utf-8")
         meta_args = ["-f", "ffmetadata", "-i", str(assets / "anim" / "chapters.txt"), "-map_chapters", "1"]

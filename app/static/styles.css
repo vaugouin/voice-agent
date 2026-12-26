@@ -4524,6 +4524,27 @@ body.cinemaMode main {
   transform-origin: center;
 }
 
+/* Verdict cards of a fact-checking episode (`variant: "verdict-true" | "verdict-false" | "verdict-maybe" |
+   "verdict-fiction"`): the kicker says the verdict in words, the colour of the card's edge, of the kicker and
+   of the rule under the title repeats it. No motion of their own: the card's usual fade is enough. */
+.cinemaCard-verdict-true { --cinema-verdict: #5fca94; }
+.cinemaCard-verdict-false { --cinema-verdict: #f0806c; }
+.cinemaCard-verdict-maybe { --cinema-verdict: #e8b955; }
+.cinemaCard-verdict-fiction { --cinema-verdict: var(--accent-primary); }
+
+.cinemaCard[class*="cinemaCard-verdict-"] {
+  border-left-color: var(--cinema-verdict);
+}
+
+.cinemaCard[class*="cinemaCard-verdict-"] .cinemaCardKicker {
+  color: var(--cinema-verdict);
+}
+
+.cinemaCard[class*="cinemaCard-verdict-"] .cinemaCardTitle::after,
+.cinemaCard[class*="cinemaCard-verdict-"] .cinemaCardLines li::before {
+  background: var(--cinema-verdict);
+}
+
 .cinemaQuote {
   max-width: 78vw;
   padding: clamp(28px, 4vh, 56px) clamp(36px, 4vw, 72px);

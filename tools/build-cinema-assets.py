@@ -79,6 +79,7 @@ TMDB_IMAGE = "https://image.tmdb.org/t/p/"
 TMDB_PROFILE_SIZE = "h632"
 TMDB_WALL_SIZE = "w500"
 USER_AGENT = "voice-agent-cinema-build/1.1 (https://github.com/vaugouin/voice-agent)"
+LANG = "en"  # the episode's language (`meta.language`), set in main(): what the recognizer listens for
 
 
 def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
@@ -258,6 +259,8 @@ def frame_specs(scenario: dict) -> list[dict]:
         elif brick["type"] == "split_frames":
             specs += [brick["left"], brick["right"]]
         for spec in specs:
+            if spec.get("image") and not spec.get("timecode"):
+                continue  # a document in images/ (`meta.documents`), not a frame of a film copy
             key = (spec["movie_id"], spec["copy"], spec["timecode"])
             wanted.setdefault(key, {"movie_id": spec["movie_id"], "copy": spec["copy"], "timecode": spec["timecode"],
                                     "exact": bool(spec.get("exact")), "window": spec.get("window")})
@@ -350,6 +353,8 @@ def image_specs(scenario: dict) -> list[dict]:
                 entry = related[(item["kind"], item["id"])]
                 if entry.get("poster_path"):
                     add(f"wall-{item['kind']}-{item['id']}.jpg", TMDB_IMAGE + wall_size + entry["poster_path"])
+    for document in meta.get("documents", []):  # period pictures shown by a frame, a portrait or a quote card
+        add(document["name"], document["url"])
     if meta.get("images", {}).get("backdrop_url"):
         add("backdrop.jpg", meta["images"]["backdrop_url"])  # behind the text cards, blurred by the player
     return list(wanted.values())
@@ -491,13 +496,19 @@ def synthesize_gemini(client: httpx.Client, model: str, speakers: dict, beats: l
 
 
 _WORD = re.compile(r"[^a-z0-9']+")
+# Outside English, accented letters are letters ("été" was read as "t") and an apostrophe separates two
+# words: the recognizer returns "l'obéissance" as one word or as two, and both sides must split alike.
+_WORD_ACCENTED = re.compile(r"[^0-9a-zà-öø-ÿ]+")
 
 
 def _norm_words(text: str) -> list[str]:
     """Words of a line as the recognizer will hear them: lowercase, no tags, no backchannels, no punctuation."""
     text = re.sub(r"<[^>]*>", " ", text)
     text = re.sub(r"\|[^|]*\|", " ", text)
-    return [w for w in _WORD.split(text.lower()) if w]
+    if LANG == "en":
+        return [w for w in _WORD.split(text.lower()) if w]
+    text = text.lower().replace("œ", "oe").replace("æ", "ae")
+    return [w for w in _WORD_ACCENTED.split(text) if w]
 
 
 def transcribe_words(wav: Path) -> list[tuple[str, float, float]]:
@@ -521,7 +532,7 @@ def transcribe_words(wav: Path) -> list[tuple[str, float, float]]:
         positions = np.arange(0, len(samples), rate / 16000.0)
         samples = np.interp(positions, np.arange(len(samples)), samples).astype(np.float32)
     model = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
-    segments, _info = model.transcribe(samples, language="en", word_timestamps=True, beam_size=5,
+    segments, _info = model.transcribe(samples, language=LANG, word_timestamps=True, beam_size=5,
                                        condition_on_previous_text=False)
     words: list[tuple[str, float, float]] = []
     for segment in segments:
@@ -830,7 +841,8 @@ def sync_quotes(timeline: dict, assets: Path) -> int:
         s1 = beats[j]["start_ms"] / 1000 if j < len(beats) else timeline["duration_ms"] / 1000
         window = [x for x in heard if s0 - 0.2 <= x[1] <= s1]
         tokens = brick.get(key, "").split()
-        wanted = [((_norm_words(tok) or [""])[0], k) for k, tok in enumerate(tokens)]
+        pick = (lambda parts: parts[0]) if LANG == "en" else (lambda parts: max(parts, key=len))
+        wanted = [(pick(_norm_words(tok) or [""]), k) for k, tok in enumerate(tokens)]
         wanted = [(w, k) for w, k in wanted if w]
         matcher = difflib.SequenceMatcher(None, [w for w, _ in wanted], [x[0] for x in window], autojunk=False)
         hit: dict[int, int] = {}
@@ -845,6 +857,8 @@ def sync_quotes(timeline: dict, assets: Path) -> int:
 
 
 def resolve_frame(spec: dict, assets: Path, frames: dict) -> dict:
+    if spec.get("image") and not spec.get("timecode"):
+        return dict(spec)  # a document already in images/, shown like a frame
     path = frame_path(assets, spec)
     out = dict(spec, image=path.relative_to(assets).as_posix())
     taken = frames.get(path.name, {}).get("taken")
@@ -905,6 +919,8 @@ def main() -> int:
         if not shutil.which(tool):
             sys.exit(f"{tool} not found on PATH")
     scenario = json.loads(args.scenario.read_text(encoding="utf-8"))
+    global LANG
+    LANG = (scenario["meta"].get("language") or "en").split("-")[0].lower()
     slug = scenario["meta"]["id"]
     assets = ROOT / "cinema" / "assets" / slug
     assets.mkdir(parents=True, exist_ok=True)

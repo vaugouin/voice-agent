@@ -67,6 +67,12 @@ beats[]     id, voice (candide | expert), track (fact | performance), text, spee
 
 A story told over several lines wants a frame every few lines, not one picture held for a minute: the Yojimbo / Fistful episode changes its picture on 44 of its 85 beats.
 
+**Period documents** (2026-12-05, first French episode, `quasimodo-ame-de-paris`). A frame spec (a `frame`, or one side of `split_frames`) may carry `image` (`images/<name>.jpg`) instead of `movie_id` / `copy` / `timecode`: a picture that is not a frame of a film copy (a painting, an engraving, a still cut to another ratio), shown like a frame, with its caption. `meta.documents` (`[{name, url}]`) lists the pictures the builder downloads into `images/`; a file already there is kept, so a tool may prepare them first (convert, trim the margins of a scanned sheet). A `portraits` entry may point to such a picture with `image`, its `person_id` being any key of `meta.persons`.
+
+**Verdict cards.** A `card` with `variant` `verdict-true`, `verdict-false`, `verdict-maybe` or `verdict-fiction` takes the colour of its verdict (green, red, amber, the accent) on its edge, its kicker and the rule under its title; the kicker says the verdict in words. For an episode that checks a film's facts.
+
+**Language.** `meta.language` (`en` by default) is the language the recognizer listens for when it cuts an exchange into lines and times the words. Outside English, accented letters count as letters and an apostrophe separates two words ("l'obéissance"), on both sides of the alignment. Write the `delivery` of every line in English whatever the episode's language: in French, a direction written as a sentence ("Il dresse l'oreille.") was twice spoken by the voice in place of the line. A scenario may live outside this repo (pass its path to the builder): the assets still go to `assets/<meta.id>/`.
+
 **Copies** (`meta.copies`): the exact file each timecode refers to, with the subtitle it was read from. A timecode is only valid for its copy: PAL subtitles run 4 % faster than Blu-ray ones.
 
 **Timing.** `start_ms` and `duration_ms` are absent in the hand-written scenario; the audio build fills them in from the rendered lines, and that is the timeline the player uses.
