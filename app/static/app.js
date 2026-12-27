@@ -219,7 +219,183 @@ let videoModalOpen = false;
 let closeActiveVideoModal = null;
 
 let loadingDetailCollections = new Set();
-let activeUiLanguage = "en";
+
+// Two languages live side by side. The page itself (control row, status line, menu, Settings, About,
+// key dialogs, welcome) follows the BROWSER, once, at load: pageText() and pageFr() below. The
+// results follow the CONVERSATION: activeUiLanguage, re-read from each question, starting from the
+// browser's language. Never word the page with activeUiLanguage: until 2.0.9 the menu did, and one
+// question in the other language left it half English, half French.
+//
+// French of the page's fixed texts, keyed by the English of index.html and of the setStatus() calls.
+// A text missing here stays in English, so an English wording changed there must be changed here too.
+const PAGE_TEXTS_FR = {
+  "Open menu": "Ouvrir le menu",
+  "Audio output on": "Son activé",
+  "Audio output off": "Son coupé",
+  "Mic On": "Micro ouvert",
+  "Look": "Montrer une image",
+  "Look closed": "Menu image fermé",
+  "Back": "Retour",
+  "Forward": "Suivant",
+  "Question": "Question",
+  "Type a question": "Écrivez une question",
+  "Submit question": "Envoyer la question",
+  "New conversation": "Nouvelle conversation",
+  "View the attached photo": "Voir la photo jointe",
+  "Attached photo": "Photo jointe",
+  "Remove the attached photo": "Retirer la photo jointe",
+  "Turn microphone off": "Couper le micro",
+  "Turn microphone on": "Ouvrir le micro",
+  "Start voice conversation": "Commencer à parler",
+  "Voice requires HTTPS": "La voix demande une connexion HTTPS",
+  "Voice not supported here": "La voix n'est pas prise en charge ici",
+  "Microphone not supported here": "Le micro n'est pas pris en charge ici",
+  "Dictation requires HTTPS": "La dictée demande une connexion HTTPS",
+  "Recording not supported here": "L'enregistrement n'est pas pris en charge ici",
+  "Mic on": "Micro ouvert",
+  "Mic off": "Micro coupé",
+  "Starting voice": "Démarrage de la voix",
+  "Load more": "Afficher la suite",
+  "Launch screen": "Écran de lancement",
+  "Idle": "En attente",
+  "Text response": "Réponse écrite",
+  "Connecting for voice reply": "Connexion pour la réponse vocale",
+  "Switching voice": "Changement de voix",
+  "Disconnected": "Déconnecté",
+  "Thinking": "Réflexion",
+  "Thinking in text": "Réflexion",
+  "Live text error": "Erreur de texte",
+  "Text error": "Erreur de texte",
+  "Text start failed": "Le démarrage a échoué",
+  "Connecting for reply": "Connexion pour la réponse",
+  "Reconnecting": "Reconnexion",
+  "Connected": "Connecté",
+  "Connecting": "Connexion",
+  "Transcribing speech": "Transcription en cours",
+  "No speech detected": "Aucune parole détectée",
+  "Dictation error": "Erreur de dictée",
+  "Requesting microphone": "Demande d'accès au micro",
+  "Dictation listening": "Dictée en cours",
+  "Microphone permission denied": "Accès au micro refusé",
+  "Voice start failed": "La voix n'a pas démarré",
+  "Microphone unavailable": "Micro indisponible",
+  "Preparing the photo": "Préparation de la photo",
+  "Photo error": "Erreur de photo",
+  "Confirm the photo": "Confirmez la photo",
+  "Listening": "À l'écoute",
+  "Reading the photo": "Lecture de la photo",
+  "Photo answer on screen": "Réponse sur la photo à l'écran",
+  "Attaching the photo": "Ajout de la photo",
+  "Attaching the photo…": "Ajout de la photo…",
+  "Responding": "Réponse en cours",
+  "Task failed": "La recherche a échoué",
+  "Error": "Erreur",
+  "Start failed": "Le démarrage a échoué",
+  "Creating Live call": "Ouverture de la conversation",
+  "Voice unavailable": "Voix indisponible",
+  "Finishing conversation": "Fin de la conversation",
+  "Voice session paused to look at the photo.": "Conversation vocale en pause, le temps de regarder la photo.",
+  "I could not hear a question.": "Je n'ai pas entendu de question.",
+  "The briefing could not be prepared. Try again in a moment.":
+    "Le résumé n'a pas pu être préparé. Réessayez dans un instant.",
+  "Take a photo": "Prendre une photo",
+  "Choose from library": "Choisir une image",
+  "Photo": "Photo",
+  "Picture": "Image",
+  "Drop a picture to attach it": "Déposez une image pour la joindre",
+  "Photo about to be sent": "Photo sur le point d'être envoyée",
+  "Attach this photo": "Joindre cette photo",
+  "Retake": "Reprendre",
+  "Cancel": "Annuler",
+  "Close the photo": "Fermer la photo",
+  "Menu": "Menu",
+  "Back to menu": "Retour au menu",
+  "Close menu": "Fermer le menu",
+  "Menu sections": "Rubriques du menu",
+  "End session": "Terminer la conversation",
+  "Disconnect Live and keep the results.": "Couper la voix et garder les résultats.",
+  "Settings": "Réglages",
+  "Persona and speed.": "Personnage, vitesse et modèles.",
+  "About": "À propos",
+  "Credits and data attribution.": "Crédits et sources des données.",
+  "Welcome tour": "Visite d'accueil",
+  "What the app does, and a first question.": "Ce que fait l'application, et une première question.",
+  "API keys": "Clés API",
+  "OpenAI, Google, Anthropic: enter, change or forget your keys.":
+    "OpenAI, Google, Anthropic : saisir, changer ou oublier vos clés.",
+  "Persona": "Personnage",
+  "Who answers you. Saved on this device.": "Qui vous répond. Enregistré sur cet appareil.",
+  "What a question costs": "Ce que coûte une question",
+  "Estimates for the models and speeds chosen below, at the providers' list prices, once their prompt caches are warm: the first question of a session costs more. Each step is billed to the key of its provider (in the demo, yours) and averaged over all questions, since some steps do not always run.":
+    "Estimations pour les modèles et les vitesses choisis plus bas, aux tarifs publics des fournisseurs, une fois leurs caches remplis : la première question d'une conversation coûte plus cher. Chaque étape est facturée sur la clé de son fournisseur (la vôtre, dans la démo) et calculée en moyenne sur toutes les questions, car certaines étapes n'ont pas toujours lieu.",
+  "Speed per task": "Vitesse par tâche",
+  "OpenAI service tier of each search step. Fast costs twice the price; Ultrafast three times until February 28, 2027, then six times (GPT-6.2 Astra and GPT-6.2 Sol only, Fast elsewhere). Saved on this device.":
+    "Niveau de service OpenAI de chaque étape de la recherche. Rapide coûte deux fois le prix ; Ultrarapide trois fois jusqu'au 28 février 2027, puis six fois (GPT-6.2 Astra et GPT-6.2 Sol seulement, Rapide pour les autres). Enregistré sur cet appareil.",
+  "Model per task": "Modèle par tâche",
+  "Model of each search step, among the providers whose key is present. Saved on this device.":
+    "Modèle de chaque étape de la recherche, parmi les fournisseurs dont la clé est présente. Enregistré sur cet appareil.",
+  "Exact card pointing": "Désignation exacte des fiches",
+  "On: the agent marks each card it talks about, one by one. Each mark is an extra step of the agent's model (about 14,000 tokens, mostly cached: about half a cent) and adds a second or two before the answer. Off: the card lights up when its title is heard in the answer, at no cost. Takes effect on the next conversation. Saved on this device.":
+    "Activé : l'agent désigne une par une les fiches dont il parle. Chaque désignation est une étape de plus pour son modèle (environ 14 000 jetons, presque tous en cache : environ un demi-cent) et ajoute une seconde ou deux avant la réponse. Désactivé : la fiche s'allume quand son titre est prononcé dans la réponse, sans frais. Prend effet à la prochaine conversation. Enregistré sur cet appareil.",
+  "Point at each card": "Désigner chaque fiche",
+  "Tips": "Conseils",
+  "After an answer, now and then, one thing the app can do that you have not tried yet: two per conversation at most, each one once. They stop by themselves after two refusals in a row. Saved on this device.":
+    "De temps en temps, après une réponse, une possibilité de l'application que vous n'avez pas encore essayée : deux par conversation au plus, chacune une seule fois. Ils s'arrêtent d'eux-mêmes après deux refus de suite. Enregistré sur cet appareil.",
+  "Show tips": "Afficher les conseils",
+  "Entity extraction": "Extraction des entités",
+  "Text-to-SQL": "Traduction en SQL",
+  "Entity identification": "Identification des entités",
+  "Answer-entity classifier": "Type de réponse attendu",
+  "Picture recognition": "Reconnaissance d'image",
+  "Embeddings (semantic search)": "Embeddings (recherche sémantique)",
+  "Normal": "Normal",
+  "⚡ Fast": "⚡ Rapide",
+  "🚀 Ultrafast": "🚀 Ultrarapide",
+  "Design by": "Conception :",
+  "Follow on": "À suivre sur",
+  "and": "et",
+  "Built with AI agents": "Construit avec des agents IA",
+  "Voice and chat via": "Voix et conversation :",
+  "Questions turned into database searches via": "Questions traduites en recherches dans la base :",
+  "OpenAI models": "modèles OpenAI",
+  "Picture recognition via": "Reconnaissance d'image :",
+  "Data and pictures from": "Données et images",
+  "Data sources": "Sources des données",
+  "Powered by": "Technologies",
+  "Technologies used": "Technologies utilisées",
+  "This product uses the TMDb API but is not endorsed or certified by TMDb.":
+    "Ce produit utilise l'API TMDb mais n'est ni approuvé ni certifié par TMDb.",
+  "Some text is from Wikipedia, available under the Creative Commons Attribution-ShareAlike License; data from Wikidata is released under CC0.":
+    "Certains textes viennent de Wikipédia, sous licence Creative Commons Attribution - Partage dans les mêmes conditions ; les données de Wikidata sont publiées sous CC0.",
+};
+
+function pageFr(text) {
+  return browserLanguage() === "fr" && Object.hasOwn(PAGE_TEXTS_FR, text) ? PAGE_TEXTS_FR[text] : text;
+}
+
+function pageText(en, fr) {
+  return browserLanguage() === "fr" ? fr : en;
+}
+
+// Translates the markup of index.html in place, before any script text is added to it.
+function applyPageLanguage() {
+  if (browserLanguage() !== "fr") return;
+  document.documentElement.lang = "fr";
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const text = node.data.trim();
+    const french = text && pageFr(text);
+    if (french && french !== text) node.data = node.data.replace(text, () => french);
+  }
+  for (const name of ["aria-label", "title", "alt", "placeholder"]) {
+    for (const element of document.body.querySelectorAll(`[${name}]`)) {
+      element.setAttribute(name, pageFr(element.getAttribute(name)));
+    }
+  }
+}
+
+let activeUiLanguage = browserLanguage();
 let loadingMore = false;
 let autoPagesLoaded = 0;
 let pageHistory = [];
@@ -681,7 +857,7 @@ function setupTaskSpeedSettings() {
     const group = document.createElement("fieldset");
     group.className = "taskSpeedGroup";
     const legend = document.createElement("legend");
-    legend.textContent = label;
+    legend.textContent = pageFr(label);
     group.append(legend);
     TASK_SPEED_LEVELS.forEach(([speed, speedLabel]) => {
       const option = document.createElement("label");
@@ -703,7 +879,7 @@ function setupTaskSpeedSettings() {
         setupTaskModelSettings();  // the costs shown depend on the speed
       });
       const text = document.createElement("span");
-      text.textContent = speedLabel;
+      text.textContent = pageFr(speedLabel);
       option.append(input, text);
       group.append(option);
     });
@@ -726,22 +902,32 @@ const MODEL_PROVIDER_ORDER = ["openai", "google", "anthropic"];
 const MODEL_PROVIDER_LABELS = { openai: "OpenAI", google: "Google", anthropic: "Anthropic" };
 const MODEL_NAME_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 
-// Settings, the menu and the key dialogs are in English only (Philippe, 2026-12-23): they used
-// to switch to French on a French browser or after a French question, which left the menu half
-// English (persona, speed) and half French (models, keys).
-
 function taskModelTexts() {
+  const tasks = Object.fromEntries(Object.entries({
+    entity_extraction: "Entity extraction",
+    text2sql: "Text-to-SQL",
+    complex: "Entity identification",
+    result_entity: "Answer-entity classifier",
+    vision: "Picture recognition",
+    embeddings: "Embeddings (semantic search)",
+  }).map(([task, name]) => [task, pageFr(name)]));
+  if (browserLanguage() === "fr") {
+    return {
+      title: "Modèle par tâche",
+      hint: "Modèle de chaque étape de la recherche, parmi les fournisseurs dont la clé est présente, avec son coût estimé par question (par photo pour la reconnaissance d'image) à la vitesse choisie plus haut. La voix reste chez OpenAI. Enregistré sur cet appareil.",
+      tasks,
+      defaultMark: "par défaut",
+      unavailable: "La liste des modèles n'est pas disponible sur cette instance de l'API : la recherche emploie ses modèles par défaut.",
+      fallback: (stored, provider, model) => `${stored} demande une clé ${provider} : ${model} est employé à la place.`,
+      fallbackUnknown: (stored, model) => `${stored} n'est plus proposé : ${model} est employé à la place.`,
+      embeddingsBlocked: "Les embeddings demandent une clé OpenAI ou Google.",
+      getKey: (provider) => `Créer une clé ${provider}`,
+    };
+  }
   return {
     title: "Model per task",
     hint: "Model of each search step, among the providers whose key is present, with its estimated cost per question (per photo for picture recognition) at the speed chosen above. The voice stays on OpenAI. Saved on this device.",
-    tasks: {
-      entity_extraction: "Entity extraction",
-      text2sql: "Text-to-SQL",
-      complex: "Entity identification",
-      result_entity: "Answer-entity classifier",
-      vision: "Picture recognition",
-      embeddings: "Embeddings (semantic search)",
-    },
+    tasks,
     defaultMark: "default",
     unavailable: "The model list is unavailable on this API instance: the search uses its default models.",
     fallback: (stored, provider, model) => `${stored} needs a ${provider} key: using ${model} instead.`,
@@ -823,14 +1009,15 @@ function taskCostUsd(task, entry, model, speeds) {
   return typeof cost === "number" ? cost * taskSpeedCostFactor(task, model, speeds) : null;
 }
 
-// Two significant digits, without a useless last zero: $0.05, $0.023, $0.0049.
+// Two significant digits, without a useless last zero: $0.05, $0.023, $0.0049 (0,05 $ in French).
 function formatUsd(usd) {
   if (usd < 0.0001) {
-    return "under $0.0001";
+    return pageText("under $0.0001", "moins de 0,0001 $");
   }
   const rounded = Number(usd.toPrecision(2));
   const decimals = (String(rounded).split(".")[1] || "").length;
-  return "$" + rounded.toFixed(Math.max(2, decimals));
+  const amount = rounded.toFixed(Math.max(2, decimals));
+  return pageText(`$${amount}`, `${amount.replace(".", ",")} $`);
 }
 
 function renderCostSetting(catalogue) {
@@ -848,19 +1035,24 @@ function renderCostSetting(catalogue) {
     return item;
   };
   if (!catalogue) {
-    addLine(list, "Costs", " are unavailable right now.");
+    addLine(list, pageText("Costs", "Les coûts"), pageText(" are unavailable right now.", " ne sont pas disponibles pour le moment."));
     return;
   }
   const names = taskModelTexts().tasks;
   const speeds = readTaskSpeeds();
   const voice = catalogue.voice?.usd_per_minute;
   const agent = catalogue.agent?.usd_per_question;
-  addLine(list, "Voice", voice
-    ? `, ${catalogue.voice.model}: ${formatUsd(voice.active)} per minute of conversation, ${formatUsd(voice.standby)} per minute on standby. A spoken question and its answer take about a minute.`
-    : `, ${catalogue.voice?.model || "unknown model"}: no price known.`);
-  addLine(list, "The agent behind the voice", agent
-    ? `, ${catalogue.agent.model}: about ${formatUsd(agent.typical)} per question, usually ${formatUsd(agent.low)} to ${formatUsd(agent.high)}.`
-    : `, ${catalogue.agent?.model || "unknown model"}: not measured.`);
+  const unknownModel = pageText("unknown model", "modèle inconnu");
+  addLine(list, pageText("Voice", "La voix"), voice
+    ? pageText(
+      `, ${catalogue.voice.model}: ${formatUsd(voice.active)} per minute of conversation, ${formatUsd(voice.standby)} per minute on standby. A spoken question and its answer take about a minute.`,
+      `, ${catalogue.voice.model} : ${formatUsd(voice.active)} par minute de conversation, ${formatUsd(voice.standby)} par minute en veille. Une question parlée et sa réponse prennent environ une minute.`)
+    : pageText(`, ${catalogue.voice?.model || unknownModel}: no price known.`, `, ${catalogue.voice?.model || unknownModel} : prix inconnu.`));
+  addLine(list, pageText("The agent behind the voice", "L'agent derrière la voix"), agent
+    ? pageText(
+      `, ${catalogue.agent.model}: about ${formatUsd(agent.typical)} per question, usually ${formatUsd(agent.low)} to ${formatUsd(agent.high)}.`,
+      `, ${catalogue.agent.model} : environ ${formatUsd(agent.typical)} par question, le plus souvent de ${formatUsd(agent.low)} à ${formatUsd(agent.high)}.`)
+    : pageText(`, ${catalogue.agent?.model || unknownModel}: not measured.`, `, ${catalogue.agent?.model || unknownModel} : non mesuré.`));
 
   let searchTotal = 0;
   let known = 0;
@@ -878,24 +1070,31 @@ function renderCostSetting(catalogue) {
     }
     // Speed is named only where it changes the price, with the tier really served.
     const factor = taskSpeedCostFactor(task, entry.choice, speeds);
-    const speed = factor === 1 ? "" : factor === FAST_COST_FACTOR ? " (Fast)" : " (Ultrafast)";
-    addLine(steps, names[task], `, ${entry.choice}${speed}: ${cost === null ? "no price known" : formatUsd(cost)}`);
+    const speed = factor === 1 ? "" : factor === FAST_COST_FACTOR ? pageText(" (Fast)", " (Rapide)") : pageText(" (Ultrafast)", " (Ultrarapide)");
+    addLine(steps, names[task], `, ${entry.choice}${speed}${pageText(":", " :")} ${cost === null ? pageText("no price known", "prix inconnu") : formatUsd(cost)}`);
   });
+  const searchLabel = pageText("The database search", "La recherche dans la base");
   if (known) {
-    const missing = unknown.length ? ` (without ${unknown.join(", ")})` : "";
-    addLine(list, "The database search", `: about ${formatUsd(searchTotal)} for a new question${missing}, nothing when the same question was already answered (shared cache).`).append(steps);
+    const missing = unknown.length ? pageText(` (without ${unknown.join(", ")})`, ` (sans ${unknown.join(", ")})`) : "";
+    addLine(list, searchLabel, pageText(
+      `: about ${formatUsd(searchTotal)} for a new question${missing}, nothing when the same question was already answered (shared cache).`,
+      ` : environ ${formatUsd(searchTotal)} pour une question nouvelle${missing}, rien quand la même question a déjà reçu une réponse (cache partagé).`)).append(steps);
   } else {
-    addLine(list, "The database search", ": no estimate on this API instance.");
+    addLine(list, searchLabel, pageText(": no estimate on this API instance.", " : pas d'estimation sur cette instance de l'API."));
   }
 
   if (voice && agent && known && !unknown.length) {
     spokenQuestionUsd = voice.active + agent.typical + searchTotal;  // also quoted by the welcome
-    addLine(list, "Total", `: about ${formatUsd(voice.active + agent.typical + searchTotal)} for a new spoken question of one minute with one search, ${formatUsd(agent.typical + searchTotal)} without the voice minute.`);
+    addLine(list, "Total", pageText(
+      `: about ${formatUsd(spokenQuestionUsd)} for a new spoken question of one minute with one search, ${formatUsd(agent.typical + searchTotal)} without the voice minute.`,
+      ` : environ ${formatUsd(spokenQuestionUsd)} pour une question parlée nouvelle, d'une minute et avec une recherche, ${formatUsd(agent.typical + searchTotal)} sans la minute de voix.`));
   }
   const vision = catalogue.tasks?.vision;
   const photo = vision?.choice ? taskCostUsd("vision", vision, vision.choice, speeds) : null;
   if (photo !== null) {
-    addLine(list, "A photo", `, ${vision.choice}: ${formatUsd(photo)} more, to recognize it.`);
+    addLine(list, pageText("A photo", "Une photo"), pageText(
+      `, ${vision.choice}: ${formatUsd(photo)} more, to recognize it.`,
+      `, ${vision.choice} : ${formatUsd(photo)} de plus, pour la reconnaître.`));
   }
 }
 
@@ -1002,6 +1201,27 @@ function requireOpenAIKey(retry) {
 }
 
 function openAIKeyTexts() {
+  if (browserLanguage() === "fr") {
+    return {
+      title: "Votre clé API OpenAI",
+      intro: "Cette démo utilise votre propre compte OpenAI : chaque question est facturée sur votre clé (voix, recherche, images). Les exemples de l'écran d'accueil sont gratuits.",
+      privacy: "Votre navigateur garde la clé dans un cookie qu'aucun script de la page ne peut lire. Elle n'est envoyée qu'au serveur de ce site, qui la transmet à OpenAI et à l'API de la base de films pour vos seules demandes ; elle n'y est ni journalisée ni enregistrée. Les réponses vont dans un cache partagé.",
+      label: "Clé API OpenAI",
+      remember: "S'en souvenir sur cet appareil",
+      save: "Utiliser cette clé",
+      cancel: "Annuler",
+      forget: "Oublier ma clé",
+      getKey: "Créer une clé",
+      checking: "Vérification de la clé auprès d'OpenAI…",
+      empty: "Collez une clé qui commence par sk-.",
+      malformed: "Cela ne ressemble pas à une clé OpenAI.",
+      refused: "OpenAI a refusé cette clé.",
+      required: "Votre clé n'est plus acceptée : saisissez-la à nouveau.",
+      expired: "Votre clé OpenAI a expiré : remplacez-la.",
+      missing: (models) => `Clé acceptée, mais ce compte n'a pas accès à : ${models}. La voix ou les réponses peuvent échouer.`,
+      forgotten: "Clé oubliée sur cet appareil.",
+    };
+  }
   return {
     title: "Your OpenAI API key",
     intro: "This demo runs on your own OpenAI account: each question is billed to your key (voice, search, pictures). The examples on the home screen are free.",
@@ -1037,7 +1257,9 @@ function setOpenAIKeyStatus(text, kind = "") {
 
 // The rule above the tabs: the voice needs OpenAI; Google and Anthropic only open more search models.
 function keyRuleText() {
-  return "An OpenAI key is needed: the voice runs on OpenAI. Google and Anthropic keys are optional, for the Gemini and Claude search models.";
+  return pageText(
+    "An OpenAI key is needed: the voice runs on OpenAI. Google and Anthropic keys are optional, for the Gemini and Claude search models.",
+    "Une clé OpenAI est nécessaire : la voix fonctionne chez OpenAI. Les clés Google et Anthropic sont facultatives, pour les modèles de recherche Gemini et Claude.");
 }
 
 // The tabs of the key dialog follow the provider it shows, and tick the keys already stored.
@@ -1172,6 +1394,28 @@ async function submitOpenAIKey() {
 function providerKeyTexts(provider) {
   const name = EXTRA_KEY_PROVIDERS[provider]?.label || provider;
   const family = provider === "google" ? "Gemini" : "Claude";
+  if (browserLanguage() === "fr") {
+    return {
+      title: `Votre clé API ${name}`,
+      intro: `Facultative. Avec une clé ${name}, les réglages proposent aussi les modèles ${family} pour les étapes de la recherche ; la voix reste chez OpenAI. Chaque recherche qui les emploie est facturée sur cette clé.`,
+      privacy: "Votre navigateur garde la clé dans un cookie qu'aucun script de la page ne peut lire. Elle n'est envoyée qu'au serveur de ce site, qui la transmet à l'API de la base de films pour vos seules recherches ; elle n'y est ni journalisée ni enregistrée.",
+      label: `Clé API ${name}`,
+      remember: "S'en souvenir sur cet appareil",
+      save: "Utiliser cette clé",
+      cancel: "Annuler",
+      forget: "Oublier ma clé",
+      getKey: "Créer une clé",
+      checking: `Vérification de la clé auprès de ${name}…`,
+      empty: `Collez votre clé ${name}.`,
+      malformed: `Cela ne ressemble pas à une clé ${name}.`,
+      refused: `${name} a refusé cette clé.`,
+      expired: `Votre clé ${name} a expiré : remplacez-la.`,
+      forgotten: "Clé oubliée sur cet appareil.",
+      missing: (names) => `Cette recherche demande une clé ${names}. Saisissez-la, ou choisissez un autre modèle dans les réglages.`,
+      embeddings: "Les embeddings demandent une clé OpenAI ou Google.",
+      and: " et ",
+    };
+  }
   return {
     title: `Your ${name} API key`,
     intro: `Optional. With a ${name} key, Settings also offers the ${family} models for the search steps; the voice stays on OpenAI. Each search that uses them is billed to this key.`,
@@ -1421,8 +1665,8 @@ function setupOpenAIKeyDialog() {
   // One entry for the three keys (2026-12-15): the dialog opens on the OpenAI tab.
   const menuIndex = document.querySelector("#appMenuIndexScreen");
   if (menuIndex) {
-    appendKeyMenuItem(menuIndex, "appMenuOpenAIKeyButton", "API keys",
-      "OpenAI, Google, Anthropic: enter, change or forget your keys.",
+    appendKeyMenuItem(menuIndex, "appMenuOpenAIKeyButton", pageFr("API keys"),
+      pageFr("OpenAI, Google, Anthropic: enter, change or forget your keys."),
       () => openOpenAIKeyDialog());
   }
 }
@@ -1980,7 +2224,7 @@ function setAppMenuScreen(screenName, { focus = true, returnFocus = null } = {})
   });
   appMenuDrawer.dataset.menuScreen = nextScreen;
   if (appMenuTitle) {
-    appMenuTitle.textContent = APP_MENU_SCREEN_TITLES[nextScreen];
+    appMenuTitle.textContent = pageFr(APP_MENU_SCREEN_TITLES[nextScreen]);
   }
   if (appMenuBackButton) {
     appMenuBackButton.hidden = nextScreen === "index";
@@ -3128,9 +3372,9 @@ function updateMicrophoneToggle() {
   const microphoneOpen = sessionRunning && userMicrophoneOpen;
   const unavailableReason = sessionRunning ? "" : realtimeUnavailableReason();
   const disabled = sessionRunning ? !liveAudioSender || manuallyStopped : Boolean(unavailableReason);
-  const label = unavailableReason || (sessionRunning
+  const label = pageFr(unavailableReason || (sessionRunning
     ? microphoneOpen ? "Turn microphone off" : "Turn microphone on"
-    : "Start voice conversation");
+    : "Start voice conversation"));
   microphoneToggleButton.classList.toggle("isClosed", !microphoneOpen);
   microphoneToggleButton.disabled = disabled;
   microphoneToggleButton.setAttribute("aria-pressed", String(microphoneOpen));
@@ -3172,7 +3416,7 @@ function explainWebRtcUnavailable() {
 }
 
 function setStatus(text, state = "idle") {
-  statusText.textContent = text;
+  statusText.textContent = pageFr(text);
   statusDot.classList.toggle("live", state === "live");
   statusDot.classList.toggle("error", state === "error");
 }
@@ -4377,7 +4621,7 @@ function cardSpecFromRecord(record) {
       subtitle: life,
       href: detailRequest ? "" : `${TMDB_FRONT_BASE_URL}/person.php?personid=${encodeURIComponent(record.ID_PERSON)}`,
       imageUrl: tmdbImage(record.PROFILE_PATH, "w185"),
-      meta: [record.KNOWN_FOR_DEPARTMENT, life],
+      meta: [departmentLabel(record.KNOWN_FOR_DEPARTMENT), life],
       overview: record.BIOGRAPHY || "",
     });
   }
@@ -9920,7 +10164,18 @@ function isSourceWorkRecord(record) {
     !["movie", "serie", "season", "episode"].includes(type);
 }
 
-// UI wording for the labels this feature adds, in the language of the page.
+// TMDb's departments, which the database holds in English only.
+const DEPARTMENTS_FR = {
+  Acting: "Interprétation", Directing: "Réalisation", Writing: "Scénario", Production: "Production", Camera: "Image",
+  Editing: "Montage", Sound: "Son", Art: "Décors", "Costume & Make-Up": "Costumes et maquillage",
+  "Visual Effects": "Effets visuels", Lighting: "Éclairage", Crew: "Équipe technique", Creator: "Création",
+};
+
+function departmentLabel(department) {
+  return uiText(department, DEPARTMENTS_FR[department] || department);
+}
+
+// UI wording for the labels this feature adds, in the language of the conversation.
 function uiText(en, fr) {
   return normalizeUiLanguage(activeUiLanguage) === "fr" ? fr : en;
 }
@@ -12080,7 +12335,7 @@ async function runBrief(request, key, title) {
   } catch (error) {
     clientLog("brief_error", { tool_name: request.toolName, error: error.message }, "error");
     if (liveBriefRow(key)) {
-      showSubtitleText("The briefing could not be prepared. Try again in a moment.");
+      showSubtitleText(pageFr("The briefing could not be prepared. Try again in a moment."));
     }
   } finally {
     briefInFlightKey = "";
@@ -13006,16 +13261,16 @@ function refreshPaginationControls() {
     loadMoreButton.hidden = true;
     resultsEnd.hidden = loadedCardCount() === 0;
     resultsEnd.textContent = loadedCardCount()
-      ? `No more results (${loadedCardCount()} retrieved)`
+      ? uiText(`No more results (${loadedCardCount()} retrieved)`, `Fin des résultats (${loadedCardCount()} affichés)`)
       : "";
     return;
   }
 
   resultsEnd.hidden = true;
   resultsLoader.hidden = !loadingMore;
-  resultsLoader.textContent = `Loading more (${loadedCardCount()} retrieved)`;
+  resultsLoader.textContent = uiText(`Loading more (${loadedCardCount()} retrieved)`, `Chargement de la suite (${loadedCardCount()} affichés)`);
   loadMoreButton.hidden = loadingMore || autoPagesLoaded < maxAutoPages;
-  loadMoreButton.textContent = `Load more (${loadedCardCount()} retrieved)`;
+  loadMoreButton.textContent = uiText(`Load more (${loadedCardCount()} retrieved)`, `Afficher la suite (${loadedCardCount()} affichés)`);
 }
 
 async function loadNextPage({ isAuto = false } = {}) {
@@ -13826,9 +14081,21 @@ let personaCatalog = [];
 let personaIntroAudio = null;
 
 function personaDisplayName(persona) {
+  if (browserLanguage() === "fr" && PERSONA_NAMES_FR[persona.slug]) return PERSONA_NAMES_FR[persona.slug];
   // Labels carry a note for the reader of /souls ("Chatterbox (test persona)"): not for a button.
   return String(persona.label || persona.slug).replace(/\s*\(.*\)\s*$/, "");
 }
+
+// The server's labels are in English.
+const PERSONA_NAMES_FR = {
+  default: "Complice de cinéma",
+  chatterbox: "Moulin à paroles",
+  "companion-fr": "Complice de cinéma, en français",
+  "french-brise": "Cinéma français, Brise",
+  "french-sillage": "Cinéma français, Sillage",
+  scholar: "Esprit érudit",
+  "video-store": "Vendeur de vidéoclub",
+};
 
 // On a button of a message in the persona's own language. "French cinema, Brise" in Settings: here
 // everything around already says French.
@@ -13886,8 +14153,10 @@ function choosePersona(slug) {
   applyPersonaChoice(persona);
   if (personaPickerHint) {
     personaPickerHint.textContent = sessionRunning
-      ? `${personaDisplayName(persona)} answers from your next session.`
-      : `${personaDisplayName(persona)} answers you. Saved on this device.`;
+      ? pageText(`${personaDisplayName(persona)} answers from your next session.`,
+        `${personaDisplayName(persona)} vous répondra à la prochaine conversation.`)
+      : pageText(`${personaDisplayName(persona)} answers you. Saved on this device.`,
+        `${personaDisplayName(persona)} vous répond désormais. Enregistré sur cet appareil.`);
   }
   playPersonaIntro(persona);
   clientLog("persona_selected", { soul: slug, voice: persona.voice || "", session_running: sessionRunning });
@@ -14228,7 +14497,7 @@ function switchConversationPersona(persona) {
   // No session: the next one opens with the new persona.
   if (!sessionRunning || manuallyStopped) return;
   personaSwitchPending = { persona, since: Date.now(), reopened: false };
-  setStatus(persona.language === "fr" ? "Changement de voix" : "Switching voice", "live");
+  setStatus("Switching voice", "live");
   advancePersonaSwitch();
 }
 
@@ -14711,6 +14980,20 @@ function welcomeElement(tag, className, text) {
   return element;
 }
 
+// An example is a button: a click closes the welcome and asks the question, which opens the voice
+// model (microphone closed) for the answer. Without a key, runShowcaseQuestion() asks for it first,
+// then goes on with the question.
+function welcomeExample(question, className = "") {
+  // No line may start with the question mark: on the label only, the question is sent to the letter.
+  const button = welcomeElement("button", `welcomeExample ${className}`.trim(), question.replace(/ (?=[?!:;])/g, "\u00a0"));
+  button.type = "button";  // Enter in the form stays with its main button
+  button.addEventListener("click", () => {
+    closeWelcome("example");
+    runShowcaseQuestion(question);
+  });
+  return button;
+}
+
 function welcomeActions(...items) {
   const actions = welcomeElement("div", "welcomeActions");
   items.forEach(([label, run], index) => {
@@ -14737,7 +15020,11 @@ function renderWelcomeStep(step) {
   let submit = () => {};
   if (step === "intro") {
     const examples = welcomeElement("ul", "welcomeExamples");
-    examples.append(...t.examples.map((text) => welcomeElement("li", "", text)));
+    examples.append(...t.examples.map((question) => {
+      const item = document.createElement("li");
+      item.append(welcomeExample(question));
+      return item;
+    }));
     submit = () => renderWelcomeStep(welcomeSteps[1]);
     form.append(welcomeElement("p", "welcomeText", t.introText), examples,
       welcomeActions([t.begin], [t.look, () => closeWelcome("look_first")]));
@@ -14817,7 +15104,7 @@ function renderWelcomeAsk(form, t) {
   // Without the server's list there is no example to give: the buttons alone.
   if (example) {
     form.append(welcomeElement("p", "welcomeText", voice ? t.askText : t.askNoVoice),
-      welcomeElement("p", "welcomeSay", example));
+      welcomeExample(example, "welcomeSay"));
   }
   const personas = welcomePersonas();
   if (personas.length) {
@@ -15812,7 +16099,7 @@ async function sendTextMessage() {
       await sendLookVoiceTurn(imageRef, lookAttachedImage, { trigger: "typed" });
     } else {
       if (sessionRunning) {
-        showSubtitleText("Voice session paused to look at the photo.");
+        showSubtitleText(pageFr("Voice session paused to look at the photo."));
       }
       await sendTextChatMessage(text, { source: "look", imageRef });
     }
@@ -16596,7 +16883,7 @@ async function finishIdleDictation(generation) {
     dictationTranscribing = false;
     resetDictationCaptureState();
     setStatus("No speech detected", "error");
-    showSubtitleText("I could not hear a question.");
+    showSubtitleText(pageFr("I could not hear a question."));
     clientLog("dictation_empty", { stopReason }, "error");
     updateSessionButtons();
     releaseWakeLock("dictation");
@@ -16608,7 +16895,7 @@ async function finishIdleDictation(generation) {
     dictationTranscribing = false;
     resetDictationCaptureState();
     setStatus("No speech detected", "error");
-    showSubtitleText("I could not hear a question.");
+    showSubtitleText(pageFr("I could not hear a question."));
     clientLog("dictation_empty_blob", { stopReason }, "error");
     updateSessionButtons();
     releaseWakeLock("dictation");
@@ -16630,7 +16917,7 @@ async function finishIdleDictation(generation) {
     const transcript = String(output.text || "").trim();
     if (!transcript) {
       setStatus("No speech detected", "error");
-      showSubtitleText("I could not hear a question.");
+      showSubtitleText(pageFr("I could not hear a question."));
       clientLog("dictation_transcript_empty", { model: output.model || "" }, "error");
       return;
     }
@@ -17135,7 +17422,7 @@ function buildLookMenu() {
     icon.textContent = item.icon;
     const label = document.createElement("span");
     label.className = "lookMenuItemLabel";
-    label.textContent = item.label;
+    label.textContent = pageFr(item.label);
     button.append(icon, label);
     button.addEventListener("click", () => {
       closeLookMenu();
@@ -17592,7 +17879,7 @@ function lookUploadErrorMessage(status, body) {
 function renderLookAttachment() {
   if (lookAttachedImage) {
     lookAttachmentThumb.src = lookAttachedImage.objectUrl;
-    lookAttachmentLabel.textContent = lookAttachedImage.source === "camera" ? "Photo" : "Picture";
+    lookAttachmentLabel.textContent = pageFr(lookAttachedImage.source === "camera" ? "Photo" : "Picture");
     lookAttachment.hidden = false;
   } else {
     lookAttachment.hidden = true;
@@ -18077,7 +18364,7 @@ async function confirmLookCapture() {
   const generation = lookCaptureGeneration;
   lookPreviewUseButton.disabled = true;
   lookPreviewRetakeButton.disabled = true;
-  lookPreviewNote.textContent = "Attaching the photo…";
+  lookPreviewNote.textContent = pageFr("Attaching the photo…");
   setStatus("Attaching the photo", "live");
   const startedAt = performance.now();
   try {
@@ -18166,7 +18453,7 @@ function openLookAttachmentViewer() {
   const closeButton = document.createElement("button");
   closeButton.type = "button";
   closeButton.className = "videoModalClose";
-  closeButton.setAttribute("aria-label", "Close the photo");
+  closeButton.setAttribute("aria-label", pageFr("Close the photo"));
   closeButton.textContent = "✕";
   const close = () => {
     overlay.remove();
@@ -20855,9 +21142,8 @@ function stop() {
 // ---------------------------------------------------------------------------
 
 function launchShowcaseUiLanguage() {
-  // The launch showcase has no user query to detect a language from, so it
-  // defaults to English.
-  return "en";
+  // No question yet to detect a language from: the browser's.
+  return browserLanguage();
 }
 
 function shuffleArray(items) {
@@ -21510,7 +21796,7 @@ function clearConversationUi() {
   resultsEnd.hidden = true;
   currentSearchState = null;
   resetDetailState();
-  activeUiLanguage = "en";
+  activeUiLanguage = browserLanguage();
   loadingMore = false;
   autoPagesLoaded = 0;
   pendingReconnectResume = null;
@@ -21566,6 +21852,7 @@ setupRemoteAudioDiagnostics();
 clearRetainedContext();
 clientLog("realtime_support", realtimeSupportSnapshot("page load"));
 
+applyPageLanguage();
 setupOpenAIKeyDialog();  // VOICE-AGENT-277, BYOK mode only
 migrateStoredOpenAIKey();  // 1.19.0: a key left in browser storage moves into the cookie
 setupTaskSpeedSettings();
@@ -21586,8 +21873,8 @@ speakerToggleButton?.addEventListener("click", () => {
   remoteAudio.muted = !speakerOutputEnabled;
   speakerToggleButton.classList.toggle("isClosed", !speakerOutputEnabled);
   speakerToggleButton.setAttribute("aria-pressed", String(speakerOutputEnabled));
-  speakerToggleButton.setAttribute("aria-label", speakerOutputEnabled ? "Audio output on" : "Audio output off");
-  speakerToggleButton.title = speakerOutputEnabled ? "Audio output on" : "Audio output off";
+  speakerToggleButton.title = pageFr(speakerOutputEnabled ? "Audio output on" : "Audio output off");
+  speakerToggleButton.setAttribute("aria-label", speakerToggleButton.title);
   clientLog("live_speaker_toggle", { enabled: speakerOutputEnabled });
 });
 lookToggleButton.addEventListener("click", toggleLook);
@@ -21800,7 +22087,7 @@ function showToast(label, icon = "") {
   clearTimeout(shortcutToastHideTimer);
   shortcutToastIcon.textContent = icon;
   shortcutToastIcon.hidden = !icon;
-  shortcutToastLabel.textContent = label;
+  shortcutToastLabel.textContent = pageFr(label);
   shortcutToast.hidden = false;
   void shortcutToast.offsetWidth; // force reflow so the transition starts from hidden
   shortcutToast.classList.add("isVisible");

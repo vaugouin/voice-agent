@@ -6385,13 +6385,22 @@ button.t2sDrill:focus-visible {
   list-style: none;
 }
 
-.welcomeExamples li,
-.welcomeSay {
+.welcomeExample {
+  width: 100%;
+  min-height: 44px;
   margin: 0;
   padding: 10px 14px;
   border-left: 3px solid var(--accent-primary);
   border-radius: 6px;
   background: var(--bg-tertiary);
+  color: inherit;
+  font-weight: 400;
+  text-align: left;
+}
+
+.welcomeExample:hover {
+  border-left-color: var(--accent-secondary);
+  background: rgb(3 218 198 / 14%);
 }
 
 .welcomeSay {

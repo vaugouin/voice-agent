@@ -29,7 +29,7 @@ The app has one persistent shell, one control row, one status row, one hidden au
 - `launchShowcaseLoading`: true while a launch showcase sample request is in flight.
 - `launchShowcaseLoadPromise`: the in-flight `/tool/samples` request shared by splash preloading and showcase rendering.
 - `currentSearchState`: stores pagination state for text2sql result pages.
-- `activeUiLanguage`: stores the detected API language for the latest user turn or rendered result page; it is `fr` for detected French input and `en` for English or unsupported languages.
+- `activeUiLanguage`: stores the detected API language for the latest user turn or rendered result page; it is `fr` for detected French input and `en` for English or unsupported languages. Before the first question it is the browser's language (2.4.0). The page around the results never uses it: its texts follow the browser through `pageText(en, fr)` and `pageFr(text)`, the latter reading `PAGE_TEXTS_FR`, keyed by the English wording of `index.html` and of the `setStatus()` calls. An English wording changed there must be changed in that table too, or it stays in English.
 - `loadingMore`: true while another page of text2sql rows is loading.
 - `autoPagesLoaded`: counts automatic infinite-scroll page loads before the manual Load more button is shown.
 - `pageHistory` and `pageHistoryIndex`: drive Back and Forward button enablement.
@@ -512,7 +512,7 @@ Default state: `hidden`. `runLaunchSplash()` unhides it once during initial page
 
 Content:
 
-- A `.launchSplashHook` line, picked randomly from a hardcoded English/French hook list according to `activeUiLanguage` (`en` by default on cold load).
+- A `.launchSplashHook` line, picked randomly from a hardcoded English/French hook list according to `activeUiLanguage` (the browser's language on cold load).
 - A `.launchSplashName` line containing the current app title text, `You talkin' to me?`.
 
 Sequence:
@@ -564,7 +564,7 @@ Default state: `hidden`. Populated by `maybeShowLaunchShowcase()`, which runs af
 Population and visibility:
 
 - `maybeShowLaunchShowcase()` no-ops when `launchShowcaseDismissed` is true, when `resultsPanel.hidden === false`, or when `sessionRunning` or `textChatInFlight` is true.
-- `loadLaunchShowcaseData()` owns the fetch for `GET /tool/samples?ui_language=...` (defaults to English, `en`, since there is no user query to detect a language from). It caches the first successful response in `launchShowcaseData` and shares an in-flight `launchShowcaseLoadPromise` with both the splash preloader and the showcase renderer. On any failure it returns `null` and leaves the showcase hidden.
+- `loadLaunchShowcaseData()` owns the fetch for `GET /tool/samples?ui_language=...` (the browser's language, since there is no user query to detect one from). It caches the first successful response in `launchShowcaseData` and shares an in-flight `launchShowcaseLoadPromise` with both the splash preloader and the showcase renderer. On any failure it returns `null` and leaves the showcase hidden.
 - If `launchShowcaseData` is already cached, `maybeShowLaunchShowcase()` renders and unhides `#launchShowcase` immediately. Otherwise it waits for `loadLaunchShowcaseData()` and renders after the data arrives if the no-op guards still pass.
 - Content: a `.showcaseViewport` containing a few stacked `.showcaseLane` rows, each a flex scroll container holding `.showcaseGroup` blocks directly (there was an intermediate `.showcaseLaneTrack`; it only existed to carry the marquee's `transform` and was dropped once the auto-scroll moved to the lane's `scrollLeft` — see Hand gestures). Each group is a `.showcaseQuestion` chip (a button) followed inline by standard `.search-poster-card` cards (or a `.showcaseScalar` value for scalar previews). Each lane's groups are rendered twice so the marquee wraps seamlessly. Eligible samples (those whose `simulated_result` has renderable rows) are taken by `selectShowcaseSamples`, round-robined across top-level categories, then distributed across lanes round-robin.
 
@@ -1295,6 +1295,7 @@ When the browser refuses the microphone, or finds none, the home screen comes ba
 | `ask` | Always | Open the microphone, run the example, or type. Without microphone support, only the last two |
 
 - The three examples come from `GET /tool/samples` in the browser's language: the preferred ones it lists, completed with others. The welcome waits for that list; when it cannot be read, no example is shown and the "run the example" button is absent.
+- Each example is a button (2.4.0), at `intro` as at `ask`: a click closes the dialog and asks the question, which opens the voice model for the answer, microphone closed. Without a key, the key dialog comes first and the question follows.
 - Nothing is required: closed without a key, the app asks for it at the first paid action, with the usual dialog.
 - The key goes through the same check as the key dialog (`checkOpenAIKey()`). A key accepted with missing models shows the warning and a "Continuer" / "Continue" button.
 - The price is the total of Settings when the page can compute it, else the total measured on 2026-12-23 ($0.09).
