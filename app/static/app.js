@@ -22669,12 +22669,14 @@ function buildCinemaBrick(brick, spanMs = 8000) {
       }
       const lines = brick.lines || [];
       if (lines.length) {
-        // one line at a time, spread over the time the card stays up: a card never shows what has not been said
+        // one line at a time, spread over the time the card stays up: a card never shows what has not been said.
+        // `line_at` (ms from the card's start, one per line) sets the times by hand, for a card a speaker reads
+        // aloud or reacts to: spread out, its lines came up after the words that commented on them.
         const list = cinemaElement("ul", "cinemaCardLines");
         const step = Math.min(6000, Math.max(700, (spanMs - 600) / (lines.length + 0.5)));
         lines.forEach((line, k) => {
           const li = cinemaElement("li", "", line);
-          li.style.animationDelay = `${Math.round(500 + k * step)}ms`;
+          li.style.animationDelay = `${brick.line_at?.[k] ?? Math.round(500 + k * step)}ms`;
           list.appendChild(li);
         });
         card.appendChild(list);

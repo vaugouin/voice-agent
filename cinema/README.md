@@ -62,7 +62,7 @@ beats[]     id, voice (candide | expert), track (fact | performance), text, spee
 | `portraits` | `people[]` (`person_id`, `caption`, optional `image` and `name`: a portrait cut from the film, the character's name), optional `caption` | a row of TMDb portraits with a caption under each (a pseudonym, a refusal, a credit); a person without a photo gets their initials |
 | `poster_wall` | `items[]` (`kind`, `id`), optional `caption` | the posters of the films and series a line names, title and year under each |
 | `quote_card` | `text`, `attribution`, optional `paraphrase` (no quotation marks, typed letter by letter in typewriter type), `image` (a book cover, a portrait beside the text), `sync` (see `quoted_frame`) | a quotation or a paraphrase of a book, on the blurred backdrop |
-| `card` | `title`, `lines[]` (up to four), optional `kicker` (small caps above the title), `variant` (`chapter`: title only, centred) | a text card on the film's blurred backdrop; its lines appear one at a time, spread over the time the card stays up, so a card never shows what has not been said yet |
+| `card` | `title`, `lines[]` (up to four), optional `kicker` (small caps above the title), `variant` (`chapter`: title only, centred) | a text card on the film's blurred backdrop; its lines appear one at a time, spread over the time the card stays up, so a card never shows what has not been said yet; optional `line_at` (ms from the card's start, one per line) sets the times by hand, for a card a speaker reads aloud or reacts to |
 | `hold` | | keep the previous brick |
 
 A story told over several lines wants a frame every few lines, not one picture held for a minute: the Yojimbo / Fistful episode changes its picture on 44 of its 85 beats.
