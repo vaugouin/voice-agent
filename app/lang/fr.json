@@ -4,6 +4,12 @@
     "usd": "{amount} $",
     "usd_under": "moins de {usd}"
   },
+  "language": {
+    "name": "Français",
+    "title": "Langue",
+    "hint": "Langue des menus et des boutons. Automatique : celle du personnage que vous avez choisi, sinon celle de votre navigateur. Les réponses suivent la langue de votre question. Enregistré sur cet appareil.",
+    "automatic": "Automatique"
+  },
   "controls": {
     "open_menu": "Ouvrir le menu",
     "look": "Montrer une image",
@@ -13,7 +19,6 @@
     "new_conversation": "Nouvelle conversation",
     "type_question": "Écrivez une question",
     "question": "Question",
-    "load_more": "Afficher la suite",
     "mic_off": "Couper le micro",
     "mic_on": "Ouvrir le micro",
     "start_voice": "Commencer à parler",
@@ -75,7 +80,7 @@
     "about": "À propos",
     "welcome": "Visite d'accueil",
     "end_session_hint": "Couper la voix et garder les résultats.",
-    "settings_hint": "Personnage, vitesse et modèles.",
+    "settings_hint": "Langue, personnage, vitesse et modèles.",
     "about_hint": "Crédits et sources des données.",
     "welcome_hint": "Ce que fait l'application, et une première question.",
     "api_keys": "Clés API",

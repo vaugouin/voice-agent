@@ -133,7 +133,7 @@
         <section id="resultsPanel" class="resultsPanel" aria-live="polite" hidden>
           <div id="resultsContent"></div>
           <div id="resultsLoader" class="muted" hidden></div>
-          <button id="loadMoreButton" class="loadMoreButton" type="button" hidden data-text="controls.load_more">Load more</button>
+          <button id="loadMoreButton" class="loadMoreButton" type="button" hidden></button>
           <div id="resultsEnd" class="muted" hidden></div>
         </section>
 
@@ -232,7 +232,7 @@
         <button id="appMenuSettingsButton" class="appMenuNavItem" type="button" aria-controls="appMenuSettingsScreen">
           <span>
             <strong data-text="menu.settings">Settings</strong>
-            <span data-text="menu.settings_hint">Persona and speed.</span>
+            <span data-text="menu.settings_hint">Language, persona, speed and models.</span>
           </span>
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M9 5l7 7-7 7" />
@@ -260,6 +260,15 @@
 
       <section id="appMenuSettingsScreen" class="appMenuScreen appMenuSection" aria-labelledby="settingsTitle" data-app-menu-screen="settings" hidden>
         <h3 id="settingsTitle" data-text="menu.settings">Settings</h3>
+        <!-- Language of the page (2.6.0): "Automatic" or one of the files of app/lang, listed by
+             setupPageLanguageSetting() in app.js. The results follow the question, not this. -->
+        <div class="menuSpeed" id="pageLanguageSetting">
+          <span>
+            <strong data-text="language.title">Language</strong>
+            <span data-text="language.hint">Language of the menus and buttons. Automatic: that of the persona you have chosen, otherwise that of your browser. Answers follow the language of your question. Saved on this device.</span>
+          </span>
+          <div id="pageLanguagePicker" class="taskSpeedGroup" role="radiogroup" aria-label="Language" data-text-attrs="aria-label:language.title"></div>
+        </div>
         <!-- VOICE-AGENT-215: persona picker, filled from /souls by app.js. The choice is saved on
              this device and wins over ?soul= and AGENT_SOUL. -->
         <div class="menuPersona" id="personaSetting" hidden>
@@ -455,7 +464,7 @@
       </form>
     </dialog>
 
-    <!-- Welcome of a first visit, in the browser's language (French or English): what the app does,
+    <!-- Welcome of a first visit, in the page's language: what the app does,
          the OpenAI key where the visitor brings one, the first question. Filled step by step by
          renderWelcomeStep() in app.js, shown once per device, and again from the menu. -->
     <dialog id="welcomeDialog" class="welcomeDialog" aria-labelledby="welcomeTitle"></dialog>

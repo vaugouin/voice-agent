@@ -21,22 +21,61 @@ function usdIn(language, amount) {
 }
 // End of the interface text lookup.
 
-// The page's own language: the browser's first one when it has a file, else English. The results, the
-// example questions and the API only know browserLanguage(), French or English.
+// The page's own language: the one picked in Settings; else ("automatic") that of the persona the user
+// has chosen; else the browser's first one; else English. A browser whose menus are in French may still
+// announce English first (Edge, 2027-01-01), hence the setting and the persona. A question asked in
+// another language never moves the page: until 2.0.9 it did, and left the menu half translated.
+// The persona's language is known from /souls, later than the first texts: it is remembered here.
+const PAGE_LANGUAGE_STORAGE_KEY = "voiceAgent.pageLanguage";
+const PERSONA_LANGUAGE_STORAGE_KEY = "voiceAgent.soulLanguage";
+let pageLanguageSetting = readStoredLanguage(PAGE_LANGUAGE_STORAGE_KEY);
+let chosenPersonaLanguage = readStoredLanguage(PERSONA_LANGUAGE_STORAGE_KEY);
+let pageLanguageShown = "";
+
+function readStoredLanguage(key) {
+  try {
+    return window.localStorage.getItem(key) || "";
+  } catch (_error) {
+    return "";
+  }
+}
+
+function storeLanguage(key, code) {
+  try {
+    if (code) window.localStorage.setItem(key, code);
+    else window.localStorage.removeItem(key);
+  } catch (_error) {
+    // Blocked storage: the choice lasts for this page only.
+  }
+}
+
 function pageLanguage() {
-  const code = String(navigator.languages?.[0] || navigator.language || "en").toLowerCase().split(/[-_]/)[0];
-  return Object.hasOwn(UI_TEXTS, code) ? code : "en";
+  const browser = String(navigator.languages?.[0] || navigator.language || "").toLowerCase().split(/[-_]/)[0];
+  return [pageLanguageSetting, chosenPersonaLanguage, browser].find((code) => code && Object.hasOwn(UI_TEXTS, code)) || "en";
+}
+
+// What the results, the example questions and the default persona start with: the page's language
+// where they have it, French or English.
+function startLanguage() {
+  return normalizeUiLanguage(pageLanguage());
 }
 
 function pageText(key, values) {
   return textIn(pageLanguage(), key, values);
 }
 
+// Writes a text and leaves its key on the element, so that a change of language finds it.
+function setText(element, key) {
+  element.dataset.text = key;
+  element.textContent = pageText(key);
+}
+
 // Words the markup of index.html: data-text="<key>" for the content of an element,
 // data-text-attrs="<attribute>:<key> ..." for its attributes. The English left in the markup only
-// shows until this has run.
+// shows until this has run. A text written later with setText() is found again the same way.
 function applyPageLanguage() {
-  document.documentElement.lang = pageLanguage();
+  pageLanguageShown = pageLanguage();
+  document.documentElement.lang = pageLanguageShown;
   for (const element of document.querySelectorAll("[data-text]")) {
     element.textContent = pageText(element.dataset.text);
   }
@@ -271,11 +310,11 @@ let closeActiveVideoModal = null;
 let loadingDetailCollections = new Set();
 
 // Two languages live side by side. The page itself (control row, status line, menu, Settings, About,
-// key dialogs, welcome) follows the BROWSER, once, at load: pageText() below. The results follow the
-// CONVERSATION: activeUiLanguage, re-read from each question, starting from the browser's language.
+// key dialogs, welcome) has its own language, pageLanguage(): pageText() above. The results follow the
+// CONVERSATION: activeUiLanguage, re-read from each question, starting from startLanguage().
 // Never word the page with activeUiLanguage: until 2.0.9 the menu did, and one question in the other
 // language left it half English, half French.
-let activeUiLanguage = browserLanguage();
+let activeUiLanguage = startLanguage();
 let loadingMore = false;
 let autoPagesLoaded = 0;
 let pageHistory = [];
@@ -1280,16 +1319,16 @@ function forgetProviderKey(provider) {
     .finally(() => setupTaskModelSettings());
 }
 
-function appendKeyMenuItem(menuIndex, id, title, text, onClick) {
+function appendKeyMenuItem(menuIndex, id, titleKey, textKey, onClick) {
   const item = document.createElement("button");
   item.id = id;
   item.className = "appMenuNavItem";
   item.type = "button";
   const label = document.createElement("span");
   const strong = document.createElement("strong");
-  strong.textContent = title;
+  setText(strong, titleKey);
   const span = document.createElement("span");
-  span.textContent = text;
+  setText(span, textKey);
   label.append(strong, span);
   item.append(label);
   item.addEventListener("click", onClick);
@@ -1348,8 +1387,7 @@ function setupOpenAIKeyDialog() {
   // One entry for the three keys (2026-12-15): the dialog opens on the OpenAI tab.
   const menuIndex = document.querySelector("#appMenuIndexScreen");
   if (menuIndex) {
-    appendKeyMenuItem(menuIndex, "appMenuOpenAIKeyButton", pageText("menu.api_keys"),
-      pageText("menu.api_keys_hint"),
+    appendKeyMenuItem(menuIndex, "appMenuOpenAIKeyButton", "menu.api_keys", "menu.api_keys_hint",
       () => openOpenAIKeyDialog());
   }
 }
@@ -1756,14 +1794,14 @@ function storeSoulPreference(slug) {
   sessionSoulOverride = slug;
 }
 
-// The persona of a browser set to French, as long as nobody has chosen one: the default companion
-// with a French voice. Not stored: it follows the browser, and any choice wins over it.
+// The persona of a page in French, as long as nobody has chosen one: the default companion with a
+// French voice. Not stored: it follows the page, and any choice wins over it.
 const FRENCH_DEFAULT_SOUL = "companion-fr";
 // False once /souls says that this deployment answers with a persona of its own (AGENT_SOUL).
 let languageDefaultSoulAllowed = true;
 
 function soulPreference() {
-  return chosenSoul() || (languageDefaultSoulAllowed && browserLanguage() === "fr" ? FRENCH_DEFAULT_SOUL : null);
+  return chosenSoul() || (languageDefaultSoulAllowed && startLanguage() === "fr" ? FRENCH_DEFAULT_SOUL : null);
 }
 
 // What the user, or the URL, has asked for.
@@ -1907,7 +1945,7 @@ function setAppMenuScreen(screenName, { focus = true, returnFocus = null } = {})
   });
   appMenuDrawer.dataset.menuScreen = nextScreen;
   if (appMenuTitle) {
-    appMenuTitle.textContent = pageText(APP_MENU_SCREEN_TITLES[nextScreen]);
+    setText(appMenuTitle, APP_MENU_SCREEN_TITLES[nextScreen]);
   }
   if (appMenuBackButton) {
     appMenuBackButton.hidden = nextScreen === "index";
@@ -3046,6 +3084,12 @@ function setSessionRunning(running) {
   updateSessionButtons();
 }
 
+function updateSpeakerLabel() {
+  if (!speakerToggleButton) return;
+  speakerToggleButton.title = pageText(speakerOutputEnabled ? "controls.audio_on" : "controls.audio_off");
+  speakerToggleButton.setAttribute("aria-label", speakerToggleButton.title);
+}
+
 function updateMicrophoneToggle() {
   const microphoneOpen = sessionRunning && userMicrophoneOpen;
   const unavailableReason = sessionRunning ? "" : realtimeUnavailableReason();
@@ -3095,7 +3139,7 @@ function explainWebRtcUnavailable() {
 
 // `key`: a text of app/lang, "status.…".
 function setStatus(key, state = "idle") {
-  statusText.textContent = pageText(key);
+  setText(statusText, key);
   statusDot.classList.toggle("live", state === "live");
   statusDot.classList.toggle("error", state === "error");
 }
@@ -13729,6 +13773,8 @@ async function loadActivePersona() {
       souls.find((soul) => soul.slug === body.default);
     personaServerDefault = body.default || "default";
     renderPersonaPicker(souls, match ? match.slug : "");
+    noteChosenPersonaLanguage();
+    refreshPageLanguage("persona");
     if (!match || !match.avatar) {
       return;
     }
@@ -13808,10 +13854,78 @@ function applyPersonaChoice(persona) {
   rememberPersonaOfLanguage(activePersona);
   rememberPersonaOfLanguage(persona);
   storeSoulPreference(persona.slug);
+  showPersonaInPlace(persona);
+  noteChosenPersonaLanguage();
+  refreshPageLanguage("persona");
+}
+
+function showPersonaInPlace(persona) {
   setActivePersona(persona);
   for (const button of personaPicker.querySelectorAll(".personaChoice")) {
     button.setAttribute("aria-checked", button.dataset.soul === persona.slug ? "true" : "false");
   }
+}
+
+// The language of the persona the user, or ?soul=, asked for; none when it is only the default one.
+// Stored for the next load, unless it comes from the URL.
+function noteChosenPersonaLanguage() {
+  const slug = chosenSoul();
+  chosenPersonaLanguage = (slug && personaCatalog.find((soul) => soul.slug === slug)?.language) || "";
+  storeLanguage(PERSONA_LANGUAGE_STORAGE_KEY, slug === storedSoulPreference() ? chosenPersonaLanguage : "");
+}
+
+// Words the page again, whole, when its language has changed: a setting, a persona, or the language of
+// a persona chosen before this was remembered. The results on screen keep their own.
+function refreshPageLanguage(reason) {
+  // The welcome is worded step by step: closeWelcome() calls again.
+  if (pageLanguage() === pageLanguageShown || welcomeDialog?.open) return;
+  applyPageLanguage();
+  clientLog("page_language", { language: pageLanguageShown, reason });
+  updateSpeakerLabel();
+  updateMicrophoneToggle();
+  setupTaskSpeedSettings();
+  setupTaskModelSettings();
+  for (const button of personaPicker?.querySelectorAll(".personaChoice") || []) {
+    const persona = personaCatalog.find((soul) => soul.slug === button.dataset.soul);
+    if (persona) button.querySelector("span").textContent = personaDisplayName(persona);
+  }
+  // Nobody has chosen a persona: the default one follows the page.
+  const fallback = !chosenSoul() && personaCatalog.find((soul) => soul.slug === (soulPreference() || personaServerDefault));
+  if (fallback) showPersonaInPlace(fallback);
+  if (!sessionRunning && !textChatInFlight && resultsPanel.hidden && !retainedContext.length) {
+    activeUiLanguage = startLanguage();
+    if (!launchShowcase.hidden) void maybeShowLaunchShowcase();
+  }
+}
+
+// One radio button per file of app/lang, each named in its own language, after "Automatic".
+function setupPageLanguageSetting() {
+  const picker = document.querySelector("#pageLanguagePicker");
+  if (!picker) return;
+  const chosen = Object.hasOwn(UI_TEXTS, pageLanguageSetting) ? pageLanguageSetting : "";
+  picker.replaceChildren(...["", ...Object.keys(UI_TEXTS)].map((code) => {
+    const option = document.createElement("label");
+    option.className = "taskSpeedOption";
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "pageLanguage";
+    input.value = code;
+    input.checked = code === chosen;
+    input.addEventListener("change", () => {
+      pageLanguageSetting = code;
+      storeLanguage(PAGE_LANGUAGE_STORAGE_KEY, code);
+      refreshPageLanguage("setting");
+    });
+    const name = document.createElement("span");
+    if (code) {
+      name.textContent = textIn(code, "language.name");
+      name.lang = code;
+    } else {
+      setText(name, "language.automatic");
+    }
+    option.append(input, name);
+    return option;
+  }));
 }
 
 function choosePersona(slug) {
@@ -14502,12 +14616,8 @@ let welcomeSteps = [];
 let welcomeStep = "";
 let welcomePersonaAsked = false;
 
-function browserLanguage() {
-  return normalizeUiLanguage(navigator.languages?.[0] || navigator.language || "en");
-}
-
 function welcomeExamples() {
-  const language = browserLanguage();
+  const language = startLanguage();
   return exampleQuestionsAmong(language, textIn(language, "welcome.examples"), 3);
 }
 
@@ -14556,6 +14666,7 @@ function closeWelcome(reason) {
   if (appMessageShown?.id === "welcome") closeAppMessage(reason);
   // Who answers has just been asked: the offer of a French voice would ask it again.
   if (welcomePersonaAsked) appMessagesSeen.add("persona-offer-fr");
+  refreshPageLanguage("persona");  // one may have been chosen in the dialog
 }
 
 function welcomeElement(tag, className, text) {
@@ -14732,10 +14843,10 @@ function renderWelcomeAsk(form) {
   return choices[0][1];
 }
 
-// A French browser, and nobody has chosen a persona yet: the French ones, the one already in place
+// A page in French, and nobody has chosen a persona yet: the French ones, the one already in place
 // first, then the default English-speaking one.
 function welcomePersonas() {
-  if (browserLanguage() !== "fr" || chosenSoul() || sessionRunning) return [];
+  if (startLanguage() !== "fr" || chosenSoul() || sessionRunning) return [];
   const french = personaCatalog.filter((soul) => soul.language === "fr")
     .sort((a, b) => (b.slug === FRENCH_DEFAULT_SOUL) - (a.slug === FRENCH_DEFAULT_SOUL));
   const english = personaCatalog.find((soul) => soul.slug === personaServerDefault && soul.language === "en");
@@ -14743,7 +14854,7 @@ function welcomePersonas() {
 }
 
 async function offerWelcome() {
-  await loadExampleQuestions(browserLanguage());
+  await loadExampleQuestions(startLanguage());
   enqueueAppMessage({
     id: "welcome",
     priority: APP_MESSAGE_PRIORITY.welcome,
@@ -14765,7 +14876,7 @@ function setupWelcome() {
   });
   document.querySelector("#appMenuWelcomeButton")?.addEventListener("click", () => {
     closeAppMenu({ restoreFocus: false });
-    void loadExampleQuestions(browserLanguage()).then(() => openWelcome());
+    void loadExampleQuestions(startLanguage()).then(() => openWelcome());
   });
 }
 
@@ -17463,11 +17574,12 @@ function lookUploadErrorMessage(status, body) {
 function renderLookAttachment() {
   if (lookAttachedImage) {
     lookAttachmentThumb.src = lookAttachedImage.objectUrl;
-    lookAttachmentLabel.textContent = pageText(lookAttachedImage.source === "camera" ? "photo.photo" : "photo.picture");
+    setText(lookAttachmentLabel, lookAttachedImage.source === "camera" ? "photo.photo" : "photo.picture");
     lookAttachment.hidden = false;
   } else {
     lookAttachment.hidden = true;
     lookAttachmentThumb.removeAttribute("src");
+    delete lookAttachmentLabel.dataset.text;
     lookAttachmentLabel.textContent = "";
   }
   // VOICE-AGENT-181: attaching a photo gives the turn something to send and removing it takes it
@@ -20726,8 +20838,8 @@ function stop() {
 // ---------------------------------------------------------------------------
 
 function launchShowcaseUiLanguage() {
-  // No question yet to detect a language from: the browser's.
-  return browserLanguage();
+  // No question yet to detect a language from: the page's.
+  return startLanguage();
 }
 
 function shuffleArray(items) {
@@ -21102,16 +21214,19 @@ function renderLaunchShowcase(categories, uiLanguage, { animate = false } = {}) 
 }
 
 async function loadLaunchShowcaseData() {
-  if (launchShowcaseData) {
+  // A list loaded before the page changed language is no longer the right one.
+  const language = launchShowcaseUiLanguage();
+  if (launchShowcaseData?.requested === language) {
     return launchShowcaseData;
   }
   if (launchShowcaseLoadPromise) {
-    return launchShowcaseLoadPromise;
+    const loaded = await launchShowcaseLoadPromise;
+    return !loaded || loaded.requested === launchShowcaseUiLanguage() ? loaded : loadLaunchShowcaseData();
   }
   launchShowcaseLoading = true;
   launchShowcaseLoadPromise = (async () => {
     const showcaseUrl = new URL(appUrl("tool/samples"));
-    showcaseUrl.searchParams.set("ui_language", launchShowcaseUiLanguage());
+    showcaseUrl.searchParams.set("ui_language", language);
     showcaseUrl.searchParams.set("set", "showcase");  // advisor home-screen picks (IS_SHOWCASE=1)
     const response = await fetch(showcaseUrl.toString());
     if (!response.ok) {
@@ -21121,6 +21236,7 @@ async function loadLaunchShowcaseData() {
     launchShowcaseData = {
       categories: Array.isArray(data.categories) ? data.categories : [],
       uiLanguage: data.ui_language,
+      requested: language,
     };
     return launchShowcaseData;
   })()
@@ -21380,7 +21496,7 @@ function clearConversationUi() {
   resultsEnd.hidden = true;
   currentSearchState = null;
   resetDetailState();
-  activeUiLanguage = browserLanguage();
+  activeUiLanguage = startLanguage();
   loadingMore = false;
   autoPagesLoaded = 0;
   pendingReconnectResume = null;
@@ -21437,6 +21553,7 @@ clearRetainedContext();
 clientLog("realtime_support", realtimeSupportSnapshot("page load"));
 
 applyPageLanguage();
+setupPageLanguageSetting();
 setupOpenAIKeyDialog();  // VOICE-AGENT-277, BYOK mode only
 migrateStoredOpenAIKey();  // 1.19.0: a key left in browser storage moves into the cookie
 setupTaskSpeedSettings();
@@ -21457,8 +21574,7 @@ speakerToggleButton?.addEventListener("click", () => {
   remoteAudio.muted = !speakerOutputEnabled;
   speakerToggleButton.classList.toggle("isClosed", !speakerOutputEnabled);
   speakerToggleButton.setAttribute("aria-pressed", String(speakerOutputEnabled));
-  speakerToggleButton.title = pageText(speakerOutputEnabled ? "controls.audio_on" : "controls.audio_off");
-  speakerToggleButton.setAttribute("aria-label", speakerToggleButton.title);
+  updateSpeakerLabel();
   clientLog("live_speaker_toggle", { enabled: speakerOutputEnabled });
 });
 lookToggleButton.addEventListener("click", toggleLook);

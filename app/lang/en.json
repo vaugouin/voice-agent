@@ -4,6 +4,12 @@
     "usd": "${amount}",
     "usd_under": "under {usd}"
   },
+  "language": {
+    "name": "English",
+    "title": "Language",
+    "hint": "Language of the menus and buttons. Automatic: that of the persona you have chosen, otherwise that of your browser. Answers follow the language of your question. Saved on this device.",
+    "automatic": "Automatic"
+  },
   "controls": {
     "open_menu": "Open menu",
     "look": "Look",
@@ -13,7 +19,6 @@
     "new_conversation": "New conversation",
     "type_question": "Type a question",
     "question": "Question",
-    "load_more": "Load more",
     "mic_off": "Turn microphone off",
     "mic_on": "Turn microphone on",
     "start_voice": "Start voice conversation",
@@ -75,7 +80,7 @@
     "about": "About",
     "welcome": "Welcome tour",
     "end_session_hint": "Disconnect Live and keep the results.",
-    "settings_hint": "Persona and speed.",
+    "settings_hint": "Language, persona, speed and models.",
     "about_hint": "Credits and data attribution.",
     "welcome_hint": "What the app does, and a first question.",
     "api_keys": "API keys",

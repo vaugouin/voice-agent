@@ -51,7 +51,7 @@ ${region("const UI_TEXTS =", "// End of the interface text lookup.")}
 ${region("function foldLanguageText(", "\nfunction normalizedIntentText(")}
 const PERSONA_STORAGE_KEY = "soul", SOUL_SLUG_PATTERN = /^[a-z0-9-]+$/;
 let sessionSoulOverride = "", browser = "en";
-const browserLanguage = () => browser, pageLanguage = () => browser, pageText = (key, values) => textIn(browser, key, values);
+const startLanguage = () => browser, pageLanguage = () => browser, pageText = (key, values) => textIn(browser, key, values);
 const normalizeUiLanguage = (language) => language === "fr" ? "fr" : "en", storedSoulPreference = () => stored[PERSONA_STORAGE_KEY] ?? null;
 window.location = { search: "" };
 ${region("const FRENCH_DEFAULT_SOUL", "// VOICE-AGENT-118: Realtime voice for this page load")}
