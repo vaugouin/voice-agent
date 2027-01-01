@@ -41,6 +41,7 @@ app/
   main.py                 FastAPI app, Live session endpoint, text2sql proxy
   __main__.py             `python -m app` launcher with command-line overrides
   lexicons.json           Transcription vocabulary and the word lists used by the guards
+  lang/                   Interface texts, one JSON file per language (en.json, fr.json)
   static/
     index.html            Minimal UI
     app.js                WebRTC client, Live event loop, tool handling
@@ -509,9 +510,17 @@ The control row, the status line, the app menu, Settings, About and the key dial
 
 About credits the publisher (A Fistful of Reels, linking to its X profile), the AI agents, links to X, YouTube and TikTok, OpenAI GPT Live voice, the model providers used by the database pipeline, and the model that reads a photo (`Picture recognition via OpenAI GPT-6.2 Sol`, which must be re-checked against the upstream `llm_model_vision` default whenever that moves); shows data-source and technology credits; and carries the required legal attributions and a copyright line.
 
+### Interface languages
+
+The texts of the interface (control row, status line, menu, Settings, About, key dialogs, welcome, tips, messages, feedback row, splash lines) are in `app/lang/<code>.json`, one file per language, all with the same keys. The server reads every file of the folder at startup and puts them in the page; the page takes the browser's first language when it has a file, else English.
+
+To add a language: copy `en.json` to `<code>.json` (`es.json`), translate the values, keep the `{placeholders}` and the leading spaces, run `node tools/check-ui-texts.mjs`, restart the app. A key missing from a file shows its English.
+
+What a file does not translate: the results and their sentences, the example questions of the home screen, the data and the personas exist in French and English only; in any other language they are in English.
+
 ## Launch Splash And Showcase
 
-On the first cold page load, the app shows a full-screen splash before the sample showcase. The splash displays one hardcoded localized hook line and the `You talkin' to me?` title for about 1.5 seconds. The browser starts loading `GET /tool/samples` during that hold, then hands off to the normal launch showcase: the title flies toward the real top-of-screen header while the showcase fades in beneath it.
+On the first cold page load, the app shows a full-screen splash before the sample showcase. The splash displays one localized hook line and the `You talkin' to me?` title for about 1.5 seconds. The browser starts loading `GET /tool/samples` during that hold, then hands off to the normal launch showcase: the title flies toward the real top-of-screen header while the showcase fades in beneath it.
 
 - The splash is cold-load only. It is not replayed by **New conversation**, history navigation, or result/detail re-renders.
 - Tapping the splash or pressing `Escape` skips it immediately.
@@ -951,6 +960,7 @@ Syntax checks:
 python -m py_compile .\app\main.py .\app\__main__.py
 node --check .\app\static\app.js
 node .\tools\check-app-messages.mjs
+node .\tools\check-ui-texts.mjs
 uv run --no-project --with-requirements requirements.txt python -B .\tools\check-live-session.py
 ```
 

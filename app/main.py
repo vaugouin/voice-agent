@@ -522,6 +522,22 @@ def _read_lexicons() -> tuple[dict, str]:
 LEXICONS, LEXICONS_JSON = _read_lexicons()
 
 
+def _read_ui_texts() -> str:
+    """Interface texts, one file per language (app/lang/<code>.json), as the JSON object
+    {code: texts} that the / route injects as window.__UI_TEXTS__. A new language is a new file.
+    Invalid JSON fails at startup: the deploy script then keeps the previous container, where a
+    page with text keys instead of words would go out unnoticed. "<" is escaped because the JSON
+    sits in an inline script, which a "</script>" in a text would close."""
+    texts = {path.stem: json.loads(path.read_text(encoding="utf-8"))
+             for path in sorted((ROOT / "lang").glob("*.json"))}
+    if "en" not in texts:
+        raise RuntimeError("app/lang/en.json is missing: it is the fallback of every language")
+    return json.dumps(texts, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+
+
+UI_TEXTS_JSON = _read_ui_texts()
+
+
 # VOICE-AGENT-103 gave the agent ONE persona file (repo-root ``SOUL.md``), read once at
 # import and prepended by both prompt builders. VOICE-AGENT-118 splits that file in two and
 # makes the persona half swappable:
@@ -3682,6 +3698,7 @@ async def index() -> HTMLResponse:
     # VOICE-AGENT-126: hand the browser the SAME shared vocabulary the server uses, so app.js
     # builds its language/family/stopword lists from one source instead of a hand-kept copy.
     html = html.replace("__LEXICONS_JSON__", LEXICONS_JSON)
+    html = html.replace("__UI_TEXTS_JSON__", UI_TEXTS_JSON)
     # VOICE-AGENT-277: the page asks for the visitor's OpenAI key only in BYOK mode.
     html = html.replace("__BYOK_REQUIRED__", "1" if BYOK_REQUIRED else "0")
     # Whether the visitor's cookie holds a key, never the key itself: the page cannot read the

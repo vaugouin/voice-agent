@@ -1,3 +1,53 @@
+// Interface texts. One file per language, app/lang/<code>.json, all with the same keys; the / route
+// injects them as window.__UI_TEXTS__ = { en: {...}, fr: {...} }. A new language is a new file: no list
+// to extend here. A key missing from a language shows its English. tools/check-ui-texts.mjs compares
+// the files with each other and with the keys used here and in index.html.
+const UI_TEXTS = window.__UI_TEXTS__ || {};
+if (!UI_TEXTS.en) { console.error("window.__UI_TEXTS__ missing: the interface shows its text keys."); }
+
+function findText(language, key) {
+  return key.split(".").reduce((node, part) => node?.[part], UI_TEXTS[language]);
+}
+
+// A text (or a list of texts) in a given language, its {name} placeholders filled from `values`.
+function textIn(language, key, values = {}) {
+  const text = findText(language, key) ?? findText("en", key) ?? key;
+  return typeof text === "string" ? text.replace(/\{(\w+)\}/g, (mark, name) => values[name] ?? mark) : text;
+}
+
+// A dollar amount written as the language writes it: $0.05, 0,05 $.
+function usdIn(language, amount) {
+  return textIn(language, "format.usd", { amount: amount.replace(".", textIn(language, "format.decimal")) });
+}
+// End of the interface text lookup.
+
+// The page's own language: the browser's first one when it has a file, else English. The results, the
+// example questions and the API only know browserLanguage(), French or English.
+function pageLanguage() {
+  const code = String(navigator.languages?.[0] || navigator.language || "en").toLowerCase().split(/[-_]/)[0];
+  return Object.hasOwn(UI_TEXTS, code) ? code : "en";
+}
+
+function pageText(key, values) {
+  return textIn(pageLanguage(), key, values);
+}
+
+// Words the markup of index.html: data-text="<key>" for the content of an element,
+// data-text-attrs="<attribute>:<key> ..." for its attributes. The English left in the markup only
+// shows until this has run.
+function applyPageLanguage() {
+  document.documentElement.lang = pageLanguage();
+  for (const element of document.querySelectorAll("[data-text]")) {
+    element.textContent = pageText(element.dataset.text);
+  }
+  for (const element of document.querySelectorAll("[data-text-attrs]")) {
+    for (const pair of element.dataset.textAttrs.split(" ")) {
+      const [name, key] = pair.split(":");
+      element.setAttribute(name, pageText(key));
+    }
+  }
+}
+
 const stopButton = document.querySelector("#stopButton");
 const microphoneToggleButton = document.querySelector("#microphoneToggleButton");
 const speakerToggleButton = document.querySelector("#speakerToggleButton");
@@ -125,7 +175,7 @@ const SHOWCASE_SAMPLES_PER_LANE = 12;
 const launchSplash = document.createElement("section");
 launchSplash.id = "launchSplash";
 launchSplash.className = "launchSplash";
-launchSplash.setAttribute("aria-label", "Launch screen");
+launchSplash.setAttribute("aria-label", pageText("status.launch_screen"));
 launchSplash.setAttribute("role", "status");
 launchSplash.tabIndex = -1;
 launchSplash.hidden = true;
@@ -221,180 +271,10 @@ let closeActiveVideoModal = null;
 let loadingDetailCollections = new Set();
 
 // Two languages live side by side. The page itself (control row, status line, menu, Settings, About,
-// key dialogs, welcome) follows the BROWSER, once, at load: pageText() and pageFr() below. The
-// results follow the CONVERSATION: activeUiLanguage, re-read from each question, starting from the
-// browser's language. Never word the page with activeUiLanguage: until 2.0.9 the menu did, and one
-// question in the other language left it half English, half French.
-//
-// French of the page's fixed texts, keyed by the English of index.html and of the setStatus() calls.
-// A text missing here stays in English, so an English wording changed there must be changed here too.
-const PAGE_TEXTS_FR = {
-  "Open menu": "Ouvrir le menu",
-  "Audio output on": "Son activé",
-  "Audio output off": "Son coupé",
-  "Mic On": "Micro ouvert",
-  "Look": "Montrer une image",
-  "Look closed": "Menu image fermé",
-  "Back": "Retour",
-  "Forward": "Suivant",
-  "Question": "Question",
-  "Type a question": "Écrivez une question",
-  "Submit question": "Envoyer la question",
-  "New conversation": "Nouvelle conversation",
-  "View the attached photo": "Voir la photo jointe",
-  "Attached photo": "Photo jointe",
-  "Remove the attached photo": "Retirer la photo jointe",
-  "Turn microphone off": "Couper le micro",
-  "Turn microphone on": "Ouvrir le micro",
-  "Start voice conversation": "Commencer à parler",
-  "Voice requires HTTPS": "La voix demande une connexion HTTPS",
-  "Voice not supported here": "La voix n'est pas prise en charge ici",
-  "Microphone not supported here": "Le micro n'est pas pris en charge ici",
-  "Dictation requires HTTPS": "La dictée demande une connexion HTTPS",
-  "Recording not supported here": "L'enregistrement n'est pas pris en charge ici",
-  "Mic on": "Micro ouvert",
-  "Mic off": "Micro coupé",
-  "Starting voice": "Démarrage de la voix",
-  "Load more": "Afficher la suite",
-  "Launch screen": "Écran de lancement",
-  "Idle": "En attente",
-  "Text response": "Réponse écrite",
-  "Connecting for voice reply": "Connexion pour la réponse vocale",
-  "Switching voice": "Changement de voix",
-  "Disconnected": "Déconnecté",
-  "Thinking": "Réflexion",
-  "Thinking in text": "Réflexion",
-  "Live text error": "Erreur de texte",
-  "Text error": "Erreur de texte",
-  "Text start failed": "Le démarrage a échoué",
-  "Connecting for reply": "Connexion pour la réponse",
-  "Reconnecting": "Reconnexion",
-  "Connected": "Connecté",
-  "Connecting": "Connexion",
-  "Transcribing speech": "Transcription en cours",
-  "No speech detected": "Aucune parole détectée",
-  "Dictation error": "Erreur de dictée",
-  "Requesting microphone": "Demande d'accès au micro",
-  "Dictation listening": "Dictée en cours",
-  "Microphone permission denied": "Accès au micro refusé",
-  "Voice start failed": "La voix n'a pas démarré",
-  "Microphone unavailable": "Micro indisponible",
-  "Preparing the photo": "Préparation de la photo",
-  "Photo error": "Erreur de photo",
-  "Confirm the photo": "Confirmez la photo",
-  "Listening": "À l'écoute",
-  "Reading the photo": "Lecture de la photo",
-  "Photo answer on screen": "Réponse sur la photo à l'écran",
-  "Attaching the photo": "Ajout de la photo",
-  "Attaching the photo…": "Ajout de la photo…",
-  "Responding": "Réponse en cours",
-  "Task failed": "La recherche a échoué",
-  "Error": "Erreur",
-  "Start failed": "Le démarrage a échoué",
-  "Creating Live call": "Ouverture de la conversation",
-  "Voice unavailable": "Voix indisponible",
-  "Finishing conversation": "Fin de la conversation",
-  "Voice session paused to look at the photo.": "Conversation vocale en pause, le temps de regarder la photo.",
-  "I could not hear a question.": "Je n'ai pas entendu de question.",
-  "The briefing could not be prepared. Try again in a moment.":
-    "Le résumé n'a pas pu être préparé. Réessayez dans un instant.",
-  "Take a photo": "Prendre une photo",
-  "Choose from library": "Choisir une image",
-  "Photo": "Photo",
-  "Picture": "Image",
-  "Drop a picture to attach it": "Déposez une image pour la joindre",
-  "Photo about to be sent": "Photo sur le point d'être envoyée",
-  "Attach this photo": "Joindre cette photo",
-  "Retake": "Reprendre",
-  "Cancel": "Annuler",
-  "Close the photo": "Fermer la photo",
-  "Menu": "Menu",
-  "Back to menu": "Retour au menu",
-  "Close menu": "Fermer le menu",
-  "Menu sections": "Rubriques du menu",
-  "End session": "Terminer la conversation",
-  "Disconnect Live and keep the results.": "Couper la voix et garder les résultats.",
-  "Settings": "Réglages",
-  "Persona and speed.": "Personnage, vitesse et modèles.",
-  "About": "À propos",
-  "Credits and data attribution.": "Crédits et sources des données.",
-  "Welcome tour": "Visite d'accueil",
-  "What the app does, and a first question.": "Ce que fait l'application, et une première question.",
-  "API keys": "Clés API",
-  "OpenAI, Google, Anthropic: enter, change or forget your keys.":
-    "OpenAI, Google, Anthropic : saisir, changer ou oublier vos clés.",
-  "Persona": "Personnage",
-  "Who answers you. Saved on this device.": "Qui vous répond. Enregistré sur cet appareil.",
-  "What a question costs": "Ce que coûte une question",
-  "Estimates for the models and speeds chosen below, at the providers' list prices, once their prompt caches are warm: the first question of a session costs more. Each step is billed to the key of its provider (in the demo, yours) and averaged over all questions, since some steps do not always run.":
-    "Estimations pour les modèles et les vitesses choisis plus bas, aux tarifs publics des fournisseurs, une fois leurs caches remplis : la première question d'une conversation coûte plus cher. Chaque étape est facturée sur la clé de son fournisseur (la vôtre, dans la démo) et calculée en moyenne sur toutes les questions, car certaines étapes n'ont pas toujours lieu.",
-  "Speed per task": "Vitesse par tâche",
-  "OpenAI service tier of each search step. Fast costs twice the price; Ultrafast three times until February 28, 2027, then six times (GPT-6.2 Astra and GPT-6.2 Sol only, Fast elsewhere). Saved on this device.":
-    "Niveau de service OpenAI de chaque étape de la recherche. Rapide coûte deux fois le prix ; Ultrarapide trois fois jusqu'au 28 février 2027, puis six fois (GPT-6.2 Astra et GPT-6.2 Sol seulement, Rapide pour les autres). Enregistré sur cet appareil.",
-  "Model per task": "Modèle par tâche",
-  "Model of each search step, among the providers whose key is present. Saved on this device.":
-    "Modèle de chaque étape de la recherche, parmi les fournisseurs dont la clé est présente. Enregistré sur cet appareil.",
-  "Exact card pointing": "Désignation exacte des fiches",
-  "On: the agent marks each card it talks about, one by one. Each mark is an extra step of the agent's model (about 14,000 tokens, mostly cached: about half a cent) and adds a second or two before the answer. Off: the card lights up when its title is heard in the answer, at no cost. Takes effect on the next conversation. Saved on this device.":
-    "Activé : l'agent désigne une par une les fiches dont il parle. Chaque désignation est une étape de plus pour son modèle (environ 14 000 jetons, presque tous en cache : environ un demi-cent) et ajoute une seconde ou deux avant la réponse. Désactivé : la fiche s'allume quand son titre est prononcé dans la réponse, sans frais. Prend effet à la prochaine conversation. Enregistré sur cet appareil.",
-  "Point at each card": "Désigner chaque fiche",
-  "Tips": "Conseils",
-  "After an answer, now and then, one thing the app can do that you have not tried yet: two per conversation at most, each one once. They stop by themselves after two refusals in a row. Saved on this device.":
-    "De temps en temps, après une réponse, une possibilité de l'application que vous n'avez pas encore essayée : deux par conversation au plus, chacune une seule fois. Ils s'arrêtent d'eux-mêmes après deux refus de suite. Enregistré sur cet appareil.",
-  "Show tips": "Afficher les conseils",
-  "Entity extraction": "Extraction des entités",
-  "Text-to-SQL": "Traduction en SQL",
-  "Entity identification": "Identification des entités",
-  "Answer-entity classifier": "Type de réponse attendu",
-  "Picture recognition": "Reconnaissance d'image",
-  "Embeddings (semantic search)": "Embeddings (recherche sémantique)",
-  "Normal": "Normal",
-  "⚡ Fast": "⚡ Rapide",
-  "🚀 Ultrafast": "🚀 Ultrarapide",
-  "Design by": "Conception :",
-  "Follow on": "À suivre sur",
-  "and": "et",
-  "Built with AI agents": "Construit avec des agents IA",
-  "Voice and chat via": "Voix et conversation :",
-  "Questions turned into database searches via": "Questions traduites en recherches dans la base :",
-  "OpenAI models": "modèles OpenAI",
-  "Picture recognition via": "Reconnaissance d'image :",
-  "Data and pictures from": "Données et images",
-  "Data sources": "Sources des données",
-  "Powered by": "Technologies",
-  "Technologies used": "Technologies utilisées",
-  "This product uses the TMDb API but is not endorsed or certified by TMDb.":
-    "Ce produit utilise l'API TMDb mais n'est ni approuvé ni certifié par TMDb.",
-  "Some text is from Wikipedia, available under the Creative Commons Attribution-ShareAlike License; data from Wikidata is released under CC0.":
-    "Certains textes viennent de Wikipédia, sous licence Creative Commons Attribution - Partage dans les mêmes conditions ; les données de Wikidata sont publiées sous CC0.",
-};
-
-function pageFr(text) {
-  return browserLanguage() === "fr" && Object.hasOwn(PAGE_TEXTS_FR, text) ? PAGE_TEXTS_FR[text] : text;
-}
-
-function pageText(en, fr) {
-  return browserLanguage() === "fr" ? fr : en;
-}
-
-// Translates the markup of index.html in place, before any script text is added to it.
-function applyPageLanguage() {
-  if (browserLanguage() !== "fr") return;
-  document.documentElement.lang = "fr";
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  while (walker.nextNode()) {
-    const node = walker.currentNode;
-    const text = node.data.trim();
-    const french = text && pageFr(text);
-    if (french && french !== text) node.data = node.data.replace(text, () => french);
-  }
-  for (const name of ["aria-label", "title", "alt", "placeholder"]) {
-    for (const element of document.body.querySelectorAll(`[${name}]`)) {
-      element.setAttribute(name, pageFr(element.getAttribute(name)));
-    }
-  }
-}
-
+// key dialogs, welcome) follows the BROWSER, once, at load: pageText() below. The results follow the
+// CONVERSATION: activeUiLanguage, re-read from each question, starting from the browser's language.
+// Never word the page with activeUiLanguage: until 2.0.9 the menu did, and one question in the other
+// language left it half English, half French.
 let activeUiLanguage = browserLanguage();
 let loadingMore = false;
 let autoPagesLoaded = 0;
@@ -595,41 +475,6 @@ const launchSplashHandoffMs = 620;
 // launchSplashHandoffMs; if its `finished` promise never settles, this releases the page
 // anyway. ~3.4x the nominal duration, so it can never cut a healthy handoff short.
 const launchSplashHandoffTimeoutMs = launchSplashHandoffMs + 1500;
-const launchSplashHooks = {
-  en: [
-    "Talk to the movies.",
-    "Ask cinema anything.",
-    "Every film. One conversation.",
-    "Say it. See it.",
-    "Ask. And watch it answer.",
-    "Your film questions, out loud.",
-    "Skip the search box.",
-    "A film buff you can talk to.",
-    "Posters, not paragraphs.",
-    "Cinema, on speaking terms.",
-    "What should I watch? Just ask.",
-    "Recommendations, out loud.",
-    "Tell it what you love.",
-    "Your cinema connoisseur, on call.",
-  ],
-  fr: [
-    "Parlez aux films.",
-    "Demandez tout au cinéma.",
-    "Tous les films. Une seule conversation.",
-    "Dites-le. Voyez-le.",
-    "Demandez. Et regardez-le répondre.",
-    "Vos questions cinéma, à voix haute.",
-    "Oubliez la barre de recherche.",
-    "Un cinéphile à qui parler.",
-    "Des affiches, pas des paragraphes.",
-    "Le cinéma, à portée de voix.",
-    "Que regarder ? Demandez, tout simplement.",
-    "Des recommandations, à voix haute.",
-    "Dites-lui ce que vous aimez.",
-    "Votre connaisseur cinéma, à la demande.",
-  ],
-};
-
 let retainedContext = [];
 
 function appUrl(path) {
@@ -809,18 +654,8 @@ if (BYOK_REQUIRED && typeof window.fetch === "function") {
 // carries it and the server adds the API's llm_fast_* / llm_ultrafast_* fields. Normal is
 // stored as nothing at all.
 const TASK_SPEED_COOKIE = "t2s_task_speed";
-const TASK_SPEED_TASKS = [
-  ["entity_extraction", "Entity extraction"],
-  ["text2sql", "Text-to-SQL"],
-  ["complex", "Entity identification"],
-  ["result_entity", "Answer-entity classifier"],
-  ["vision", "Picture recognition"],
-];
-const TASK_SPEED_LEVELS = [
-  ["normal", "Normal"],
-  ["fast", "⚡ Fast"],
-  ["ultrafast", "🚀 Ultrafast"],
-];
+const TASK_SPEED_TASKS = ["entity_extraction", "text2sql", "complex", "result_entity", "vision"];
+const TASK_SPEED_LEVELS = ["normal", "fast", "ultrafast"];
 
 function readTaskSpeeds() {
   const speeds = {};
@@ -830,7 +665,7 @@ function readTaskSpeeds() {
   }
   decodeURIComponent(raw.slice(TASK_SPEED_COOKIE.length + 1)).split(",").forEach((item) => {
     const [task, speed] = item.split(":");
-    if (TASK_SPEED_TASKS.some(([key]) => key === task) && (speed === "fast" || speed === "ultrafast")) {
+    if (TASK_SPEED_TASKS.includes(task) && (speed === "fast" || speed === "ultrafast")) {
       speeds[task] = speed;
     }
   });
@@ -853,13 +688,13 @@ function setupTaskSpeedSettings() {
   }
   const speeds = readTaskSpeeds();
   picker.replaceChildren();
-  TASK_SPEED_TASKS.forEach(([task, label]) => {
+  TASK_SPEED_TASKS.forEach((task) => {
     const group = document.createElement("fieldset");
     group.className = "taskSpeedGroup";
     const legend = document.createElement("legend");
-    legend.textContent = pageFr(label);
+    legend.textContent = pageText(`tasks.${task}`);
     group.append(legend);
-    TASK_SPEED_LEVELS.forEach(([speed, speedLabel]) => {
+    TASK_SPEED_LEVELS.forEach((speed) => {
       const option = document.createElement("label");
       option.className = "taskSpeedOption";
       const input = document.createElement("input");
@@ -879,7 +714,7 @@ function setupTaskSpeedSettings() {
         setupTaskModelSettings();  // the costs shown depend on the speed
       });
       const text = document.createElement("span");
-      text.textContent = pageFr(speedLabel);
+      text.textContent = pageText(`speeds.${speed}`);
       option.append(input, text);
       group.append(option);
     });
@@ -901,41 +736,6 @@ const TASK_MODEL_TASKS = ["entity_extraction", "text2sql", "complex", "result_en
 const MODEL_PROVIDER_ORDER = ["openai", "google", "anthropic"];
 const MODEL_PROVIDER_LABELS = { openai: "OpenAI", google: "Google", anthropic: "Anthropic" };
 const MODEL_NAME_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
-
-function taskModelTexts() {
-  const tasks = Object.fromEntries(Object.entries({
-    entity_extraction: "Entity extraction",
-    text2sql: "Text-to-SQL",
-    complex: "Entity identification",
-    result_entity: "Answer-entity classifier",
-    vision: "Picture recognition",
-    embeddings: "Embeddings (semantic search)",
-  }).map(([task, name]) => [task, pageFr(name)]));
-  if (browserLanguage() === "fr") {
-    return {
-      title: "Modèle par tâche",
-      hint: "Modèle de chaque étape de la recherche, parmi les fournisseurs dont la clé est présente, avec son coût estimé par question (par photo pour la reconnaissance d'image) à la vitesse choisie plus haut. La voix reste chez OpenAI. Enregistré sur cet appareil.",
-      tasks,
-      defaultMark: "par défaut",
-      unavailable: "La liste des modèles n'est pas disponible sur cette instance de l'API : la recherche emploie ses modèles par défaut.",
-      fallback: (stored, provider, model) => `${stored} demande une clé ${provider} : ${model} est employé à la place.`,
-      fallbackUnknown: (stored, model) => `${stored} n'est plus proposé : ${model} est employé à la place.`,
-      embeddingsBlocked: "Les embeddings demandent une clé OpenAI ou Google.",
-      getKey: (provider) => `Créer une clé ${provider}`,
-    };
-  }
-  return {
-    title: "Model per task",
-    hint: "Model of each search step, among the providers whose key is present, with its estimated cost per question (per photo for picture recognition) at the speed chosen above. The voice stays on OpenAI. Saved on this device.",
-    tasks,
-    defaultMark: "default",
-    unavailable: "The model list is unavailable on this API instance: the search uses its default models.",
-    fallback: (stored, provider, model) => `${stored} needs a ${provider} key: using ${model} instead.`,
-    fallbackUnknown: (stored, model) => `${stored} is no longer offered: using ${model} instead.`,
-    embeddingsBlocked: "Embeddings need an OpenAI or a Google key.",
-    getKey: (provider) => `Get a ${provider} key`,
-  };
-}
 
 function readTaskModels() {
   const models = {};
@@ -979,7 +779,7 @@ function keyPageLink(provider, href) {
   link.href = href;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
-  link.textContent = taskModelTexts().getKey(MODEL_PROVIDER_LABELS[provider] || provider);
+  link.textContent = pageText("models.get_key", { provider: MODEL_PROVIDER_LABELS[provider] || provider });
   return link;
 }
 
@@ -997,7 +797,7 @@ const ULTRAFAST_COST_FACTOR = Date.now() < Date.UTC(2027, 2, 1) ? 3 : 6;
 
 function taskSpeedCostFactor(task, model, speeds) {
   const speed = speeds[task];
-  if (!speed || !TASK_SPEED_TASKS.some(([key]) => key === task) || !/^gpt-[56]/.test(model || "")) {
+  if (!speed || !TASK_SPEED_TASKS.includes(task) || !/^gpt-[56]/.test(model || "")) {
     return 1;
   }
   return speed === "ultrafast" && ULTRAFAST_MODELS.has(model) ? ULTRAFAST_COST_FACTOR : FAST_COST_FACTOR;
@@ -1012,12 +812,11 @@ function taskCostUsd(task, entry, model, speeds) {
 // Two significant digits, without a useless last zero: $0.05, $0.023, $0.0049 (0,05 $ in French).
 function formatUsd(usd) {
   if (usd < 0.0001) {
-    return pageText("under $0.0001", "moins de 0,0001 $");
+    return pageText("format.usd_under", { usd: usdIn(pageLanguage(), "0.0001") });
   }
   const rounded = Number(usd.toPrecision(2));
   const decimals = (String(rounded).split(".")[1] || "").length;
-  const amount = rounded.toFixed(Math.max(2, decimals));
-  return pageText(`$${amount}`, `${amount.replace(".", ",")} $`);
+  return usdIn(pageLanguage(), rounded.toFixed(Math.max(2, decimals)));
 }
 
 function renderCostSetting(catalogue) {
@@ -1035,24 +834,19 @@ function renderCostSetting(catalogue) {
     return item;
   };
   if (!catalogue) {
-    addLine(list, pageText("Costs", "Les coûts"), pageText(" are unavailable right now.", " ne sont pas disponibles pour le moment."));
+    addLine(list, pageText("costs.costs"), pageText("costs.unavailable"));
     return;
   }
-  const names = taskModelTexts().tasks;
   const speeds = readTaskSpeeds();
   const voice = catalogue.voice?.usd_per_minute;
   const agent = catalogue.agent?.usd_per_question;
-  const unknownModel = pageText("unknown model", "modèle inconnu");
-  addLine(list, pageText("Voice", "La voix"), voice
-    ? pageText(
-      `, ${catalogue.voice.model}: ${formatUsd(voice.active)} per minute of conversation, ${formatUsd(voice.standby)} per minute on standby. A spoken question and its answer take about a minute.`,
-      `, ${catalogue.voice.model} : ${formatUsd(voice.active)} par minute de conversation, ${formatUsd(voice.standby)} par minute en veille. Une question parlée et sa réponse prennent environ une minute.`)
-    : pageText(`, ${catalogue.voice?.model || unknownModel}: no price known.`, `, ${catalogue.voice?.model || unknownModel} : prix inconnu.`));
-  addLine(list, pageText("The agent behind the voice", "L'agent derrière la voix"), agent
-    ? pageText(
-      `, ${catalogue.agent.model}: about ${formatUsd(agent.typical)} per question, usually ${formatUsd(agent.low)} to ${formatUsd(agent.high)}.`,
-      `, ${catalogue.agent.model} : environ ${formatUsd(agent.typical)} par question, le plus souvent de ${formatUsd(agent.low)} à ${formatUsd(agent.high)}.`)
-    : pageText(`, ${catalogue.agent?.model || unknownModel}: not measured.`, `, ${catalogue.agent?.model || unknownModel} : non mesuré.`));
+  const unknownModel = pageText("costs.unknown_model");
+  addLine(list, pageText("costs.voice"), voice
+    ? pageText("costs.voice_price", { model: catalogue.voice.model, active: formatUsd(voice.active), standby: formatUsd(voice.standby) })
+    : pageText("costs.no_price", { model: catalogue.voice?.model || unknownModel }));
+  addLine(list, pageText("costs.agent"), agent
+    ? pageText("costs.agent_price", { model: catalogue.agent.model, typical: formatUsd(agent.typical), low: formatUsd(agent.low), high: formatUsd(agent.high) })
+    : pageText("costs.not_measured", { model: catalogue.agent?.model || unknownModel }));
 
   let searchTotal = 0;
   let known = 0;
@@ -1063,38 +857,33 @@ function renderCostSetting(catalogue) {
     const entry = catalogue.tasks[task];
     const cost = taskCostUsd(task, entry, entry.choice, speeds);
     if (cost === null) {
-      unknown.push(names[task]);
+      unknown.push(pageText(`tasks.${task}`));
     } else {
       searchTotal += cost;
       known += 1;
     }
     // Speed is named only where it changes the price, with the tier really served.
     const factor = taskSpeedCostFactor(task, entry.choice, speeds);
-    const speed = factor === 1 ? "" : factor === FAST_COST_FACTOR ? pageText(" (Fast)", " (Rapide)") : pageText(" (Ultrafast)", " (Ultrarapide)");
-    addLine(steps, names[task], `, ${entry.choice}${speed}${pageText(":", " :")} ${cost === null ? pageText("no price known", "prix inconnu") : formatUsd(cost)}`);
+    const speed = factor === 1 ? "" : pageText(factor === FAST_COST_FACTOR ? "costs.speed_fast" : "costs.speed_ultrafast");
+    addLine(steps, pageText(`tasks.${task}`), pageText("costs.step",
+      { model: entry.choice, speed, cost: cost === null ? pageText("costs.step_no_price") : formatUsd(cost) }));
   });
-  const searchLabel = pageText("The database search", "La recherche dans la base");
   if (known) {
-    const missing = unknown.length ? pageText(` (without ${unknown.join(", ")})`, ` (sans ${unknown.join(", ")})`) : "";
-    addLine(list, searchLabel, pageText(
-      `: about ${formatUsd(searchTotal)} for a new question${missing}, nothing when the same question was already answered (shared cache).`,
-      ` : environ ${formatUsd(searchTotal)} pour une question nouvelle${missing}, rien quand la même question a déjà reçu une réponse (cache partagé).`)).append(steps);
+    const missing = unknown.length ? pageText("costs.search_without", { steps: unknown.join(", ") }) : "";
+    addLine(list, pageText("costs.search"), pageText("costs.search_price", { cost: formatUsd(searchTotal), missing })).append(steps);
   } else {
-    addLine(list, searchLabel, pageText(": no estimate on this API instance.", " : pas d'estimation sur cette instance de l'API."));
+    addLine(list, pageText("costs.search"), pageText("costs.search_unknown"));
   }
 
   if (voice && agent && known && !unknown.length) {
     spokenQuestionUsd = voice.active + agent.typical + searchTotal;  // also quoted by the welcome
-    addLine(list, "Total", pageText(
-      `: about ${formatUsd(spokenQuestionUsd)} for a new spoken question of one minute with one search, ${formatUsd(agent.typical + searchTotal)} without the voice minute.`,
-      ` : environ ${formatUsd(spokenQuestionUsd)} pour une question parlée nouvelle, d'une minute et avec une recherche, ${formatUsd(agent.typical + searchTotal)} sans la minute de voix.`));
+    addLine(list, pageText("costs.total"), pageText("costs.total_price",
+      { cost: formatUsd(spokenQuestionUsd), without_voice: formatUsd(agent.typical + searchTotal) }));
   }
   const vision = catalogue.tasks?.vision;
   const photo = vision?.choice ? taskCostUsd("vision", vision, vision.choice, speeds) : null;
   if (photo !== null) {
-    addLine(list, pageText("A photo", "Une photo"), pageText(
-      `, ${vision.choice}: ${formatUsd(photo)} more, to recognize it.`,
-      `, ${vision.choice} : ${formatUsd(photo)} de plus, pour la reconnaître.`));
+    addLine(list, pageText("costs.photo"), pageText("costs.photo_price", { model: vision.choice, cost: formatUsd(photo) }));
   }
 }
 
@@ -1106,15 +895,6 @@ async function setupTaskModelSettings() {
     return;
   }
   const serial = ++taskModelSettingsSerial;
-  const t = taskModelTexts();
-  const title = document.querySelector("#taskModelTitle");
-  const hint = document.querySelector("#taskModelHint");
-  if (title) {
-    title.textContent = t.title;
-  }
-  if (hint) {
-    hint.textContent = t.hint;
-  }
   let catalogue = null;
   try {
     const response = await fetch(appUrl("tool/models"));
@@ -1130,7 +910,7 @@ async function setupTaskModelSettings() {
   renderCostSetting(catalogue);
   picker.replaceChildren();
   if (!catalogue || !catalogue.available) {
-    picker.append(taskModelNote(t.unavailable));
+    picker.append(taskModelNote(pageText("models.unavailable")));
     return;
   }
   const tasks = catalogue.tasks || {};
@@ -1144,12 +924,12 @@ async function setupTaskModelSettings() {
     const row = document.createElement("label");
     row.className = "taskModelRow";
     const text = document.createElement("span");
-    text.textContent = t.tasks[task] || task;
+    text.textContent = pageText(`tasks.${task}`);
     const groups = MODEL_PROVIDER_ORDER.filter((provider) => Array.isArray(entry.models?.[provider]) && entry.models[provider].length);
     if (!groups.length) {
       // Only the embeddings can end here: Anthropic has no embeddings model, so with neither an
       // OpenAI nor a Google key the search cannot run, and Settings says which keys would do.
-      const note = taskModelNote(t.embeddingsBlocked);
+      const note = taskModelNote(pageText("models.embeddings_blocked"));
       ["openai", "google"].forEach((provider) => {
         if (keyPages[provider]) {
           note.append(" ", keyPageLink(provider, keyPages[provider]));
@@ -1169,7 +949,7 @@ async function setupTaskModelSettings() {
         const option = document.createElement("option");
         option.value = model;
         const cost = taskCostUsd(task, entry, model, speeds);
-        option.textContent = (entry.defaults?.[provider] === model ? `${model} (${t.defaultMark})` : model)
+        option.textContent = (entry.defaults?.[provider] === model ? `${model} (${pageText("models.default_mark")})` : model)
           + (cost === null ? "" : `, ${formatUsd(cost)}`);
         option.selected = entry.choice === model;
         group.append(option);
@@ -1186,7 +966,8 @@ async function setupTaskModelSettings() {
     row.append(text, select);
     if (entry.fallback && entry.stored) {
       const provider = MODEL_PROVIDER_LABELS[entry.stored_provider] || "";
-      row.append(taskModelNote(provider ? t.fallback(entry.stored, provider, entry.choice) : t.fallbackUnknown(entry.stored, entry.choice)));
+      row.append(taskModelNote(pageText(provider ? "models.fallback" : "models.fallback_unknown",
+        { stored: entry.stored, provider, model: entry.choice })));
     }
     picker.append(row);
   });
@@ -1200,51 +981,6 @@ function requireOpenAIKey(retry) {
   return false;
 }
 
-function openAIKeyTexts() {
-  if (browserLanguage() === "fr") {
-    return {
-      title: "Votre clé API OpenAI",
-      intro: "Cette démo utilise votre propre compte OpenAI : chaque question est facturée sur votre clé (voix, recherche, images). Les exemples de l'écran d'accueil sont gratuits.",
-      privacy: "Votre navigateur garde la clé dans un cookie qu'aucun script de la page ne peut lire. Elle n'est envoyée qu'au serveur de ce site, qui la transmet à OpenAI et à l'API de la base de films pour vos seules demandes ; elle n'y est ni journalisée ni enregistrée. Les réponses vont dans un cache partagé.",
-      label: "Clé API OpenAI",
-      remember: "S'en souvenir sur cet appareil",
-      save: "Utiliser cette clé",
-      cancel: "Annuler",
-      forget: "Oublier ma clé",
-      getKey: "Créer une clé",
-      checking: "Vérification de la clé auprès d'OpenAI…",
-      empty: "Collez une clé qui commence par sk-.",
-      malformed: "Cela ne ressemble pas à une clé OpenAI.",
-      refused: "OpenAI a refusé cette clé.",
-      required: "Votre clé n'est plus acceptée : saisissez-la à nouveau.",
-      expired: "Votre clé OpenAI a expiré : remplacez-la.",
-      missing: (models) => `Clé acceptée, mais ce compte n'a pas accès à : ${models}. La voix ou les réponses peuvent échouer.`,
-      forgotten: "Clé oubliée sur cet appareil.",
-    };
-  }
-  return {
-    title: "Your OpenAI API key",
-    intro: "This demo runs on your own OpenAI account: each question is billed to your key (voice, search, pictures). The examples on the home screen are free.",
-    privacy: "Your browser keeps the key in a cookie that no script of the page can read. It is sent only to this site's server, which passes it to OpenAI and to the movie database API for your own requests; it is never logged or stored there. Answers go into a shared cache.",
-    label: "OpenAI API key",
-    remember: "Remember on this device",
-    save: "Use this key",
-    cancel: "Cancel",
-    forget: "Forget my key",
-    getKey: "Get a key",
-    checking: "Checking the key with OpenAI…",
-    empty: "Paste a key that starts with sk-.",
-    malformed: "That is not the shape of an OpenAI key.",
-    refused: "OpenAI refused this key.",
-    required: "Your key is no longer accepted: enter it again.",
-    expired: "Your OpenAI key has expired: replace it.",
-    missing: (models) => `Key accepted, but this account cannot use: ${models}. Voice or answers may fail.`,
-    forgotten: "Key forgotten on this device.",
-    menuTitle: "OpenAI key",
-    menuText: "Enter, change or forget your key.",
-  };
-}
-
 const openAIKeyDialog = document.querySelector("#openaiKeyDialog");
 
 function setOpenAIKeyStatus(text, kind = "") {
@@ -1255,13 +991,6 @@ function setOpenAIKeyStatus(text, kind = "") {
   }
 }
 
-// The rule above the tabs: the voice needs OpenAI; Google and Anthropic only open more search models.
-function keyRuleText() {
-  return pageText(
-    "An OpenAI key is needed: the voice runs on OpenAI. Google and Anthropic keys are optional, for the Gemini and Claude search models.",
-    "Une clé OpenAI est nécessaire : la voix fonctionne chez OpenAI. Les clés Google et Anthropic sont facultatives, pour les modèles de recherche Gemini et Claude.");
-}
-
 // The tabs of the key dialog follow the provider it shows, and tick the keys already stored.
 function updateKeyTabs() {
   if (!openAIKeyDialog) {
@@ -1269,7 +998,8 @@ function updateKeyTabs() {
   }
   const rule = openAIKeyDialog.querySelector(".keyRule");
   if (rule) {
-    rule.textContent = keyRuleText();
+    // The voice needs OpenAI; Google and Anthropic only open more search models.
+    rule.textContent = pageText("openai_key.rule");
   }
   openAIKeyDialog.querySelectorAll(".keyTab").forEach((tab) => {
     const provider = tab.dataset.provider;
@@ -1289,20 +1019,19 @@ function openOpenAIKeyDialog({ retry = null, reason = "" } = {}) {
     openAIKeyPendingAction = retry;
   }
   keyDialogProvider = "openai";
-  const t = openAIKeyTexts();
   openAIKeyDialog.querySelector("#openaiKeyInput").placeholder = "sk-...";
   openAIKeyDialog.querySelector(".openaiKeyGet").href = OPENAI_KEY_PAGE;
-  openAIKeyDialog.querySelector(".openaiKeyTitle").textContent = t.title;
-  openAIKeyDialog.querySelector(".openaiKeyIntro").textContent = t.intro;
-  openAIKeyDialog.querySelector(".openaiKeyPrivacy").textContent = t.privacy;
-  openAIKeyDialog.querySelector(".openaiKeyLabelText").textContent = t.label;
-  openAIKeyDialog.querySelector(".openaiKeyRememberText").textContent = t.remember;
-  openAIKeyDialog.querySelector(".openaiKeySave").textContent = t.save;
-  openAIKeyDialog.querySelector(".openaiKeyCancel").textContent = t.cancel;
+  openAIKeyDialog.querySelector(".openaiKeyTitle").textContent = pageText("openai_key.title");
+  openAIKeyDialog.querySelector(".openaiKeyIntro").textContent = pageText("openai_key.intro");
+  openAIKeyDialog.querySelector(".openaiKeyPrivacy").textContent = pageText("openai_key.privacy");
+  openAIKeyDialog.querySelector(".openaiKeyLabelText").textContent = pageText("openai_key.label");
+  openAIKeyDialog.querySelector(".openaiKeyRememberText").textContent = pageText("openai_key.remember");
+  openAIKeyDialog.querySelector(".openaiKeySave").textContent = pageText("openai_key.save");
+  openAIKeyDialog.querySelector(".openaiKeyCancel").textContent = pageText("openai_key.cancel");
   const forgetButton = openAIKeyDialog.querySelector(".openaiKeyForget");
-  forgetButton.textContent = t.forget;
+  forgetButton.textContent = pageText("openai_key.forget");
   forgetButton.hidden = !hasOpenAIKey();
-  openAIKeyDialog.querySelector(".openaiKeyGet").textContent = t.getKey;
+  openAIKeyDialog.querySelector(".openaiKeyGet").textContent = pageText("openai_key.get_key");
   openAIKeyDialog.querySelector("#openaiKeyRemember").checked = openAIKeyRemembered();
   const input = openAIKeyDialog.querySelector("#openaiKeyInput");
   input.value = "";
@@ -1311,7 +1040,7 @@ function openOpenAIKeyDialog({ retry = null, reason = "" } = {}) {
     // also delete a key saved while this refused request was still in flight.
     openAIKeyPresent = false;
     forgetButton.hidden = true;
-    setOpenAIKeyStatus(reason === "openai_key_expired" ? t.expired : t.required, "error");
+    setOpenAIKeyStatus(reason === "openai_key_expired" ? pageText("openai_key.expired") : pageText("openai_key.required"), "error");
   } else {
     setOpenAIKeyStatus("");
   }
@@ -1330,36 +1059,37 @@ function closeOpenAIKeyDialog() {
   }
 }
 
-// Checks a typed key and has it kept: shared by the key dialog and the welcome. `t` holds the
-// sentences, `show(text, kind)` displays one. Returns { ok, missing }: missing lists the models
-// this account cannot use, the warning being then already on display.
-async function checkOpenAIKey(typed, remember, t, show) {
+// Checks a typed key and has it kept: shared by the key dialog and the welcome. `show(text, kind)`
+// displays a sentence; `failed` replaces the technical message of a check that broke. Returns
+// { ok, missing }: missing lists the models this account cannot use, the warning being then already
+// on display.
+async function checkOpenAIKey(typed, remember, show, failed = "") {
   const key = typed.trim();
   if (!key) {
-    show(t.empty, "error");
+    show(pageText("openai_key.empty"), "error");
     return { ok: false, missing: [] };
   }
   if (!/^[A-Za-z0-9_-]{20,512}$/.test(key)) {
-    show(t.malformed, "error");
+    show(pageText("openai_key.malformed"), "error");
     return { ok: false, missing: [] };
   }
-  show(t.checking, "busy");
+  show(pageText("openai_key.checking"), "busy");
   try {
     const response = await saveOpenAIKey(key, remember);
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       const code = body?.detail?.error_code || "";
-      show(code === "openai_key_refused" ? t.refused : (t.failed || body?.detail?.error || t.refused), "error");
+      show(code === "openai_key_refused" ? pageText("openai_key.refused") : (failed || body?.detail?.error || pageText("openai_key.refused")), "error");
       clientLog("openai_key_check", { ok: false, code });
       return { ok: false, missing: [] };
     }
     const missing = Array.isArray(body.missing_models) ? body.missing_models : [];
     clientLog("openai_key_check", { ok: true, missing_models: missing });
     setupTaskModelSettings();  // the OpenAI models come back into Settings
-    show(missing.length ? t.missing(missing.join(", ")) : "", missing.length ? "warning" : "");
+    show(missing.length ? pageText("openai_key.missing", { models: missing.join(", ") }) : "", missing.length ? "warning" : "");
     return { ok: true, missing };
   } catch (error) {
-    show(t.failed || String(error?.message || error), "error");
+    show(failed || String(error?.message || error), "error");
     return { ok: false, missing: [] };
   }
 }
@@ -1368,8 +1098,7 @@ async function submitOpenAIKey() {
   const input = openAIKeyDialog.querySelector("#openaiKeyInput");
   const saveButton = openAIKeyDialog.querySelector(".openaiKeySave");
   saveButton.disabled = true;
-  const result = await checkOpenAIKey(input.value, openAIKeyDialog.querySelector("#openaiKeyRemember").checked,
-    openAIKeyTexts(), setOpenAIKeyStatus);
+  const result = await checkOpenAIKey(input.value, openAIKeyDialog.querySelector("#openaiKeyRemember").checked, setOpenAIKeyStatus);
   saveButton.disabled = false;
   if (!result.ok) {
     return;
@@ -1391,53 +1120,10 @@ async function submitOpenAIKey() {
   }
 }
 
-function providerKeyTexts(provider) {
+// The sentences of the key dialog for the Google or the Anthropic key.
+function providerKeyText(provider, key, values = {}) {
   const name = EXTRA_KEY_PROVIDERS[provider]?.label || provider;
-  const family = provider === "google" ? "Gemini" : "Claude";
-  if (browserLanguage() === "fr") {
-    return {
-      title: `Votre clé API ${name}`,
-      intro: `Facultative. Avec une clé ${name}, les réglages proposent aussi les modèles ${family} pour les étapes de la recherche ; la voix reste chez OpenAI. Chaque recherche qui les emploie est facturée sur cette clé.`,
-      privacy: "Votre navigateur garde la clé dans un cookie qu'aucun script de la page ne peut lire. Elle n'est envoyée qu'au serveur de ce site, qui la transmet à l'API de la base de films pour vos seules recherches ; elle n'y est ni journalisée ni enregistrée.",
-      label: `Clé API ${name}`,
-      remember: "S'en souvenir sur cet appareil",
-      save: "Utiliser cette clé",
-      cancel: "Annuler",
-      forget: "Oublier ma clé",
-      getKey: "Créer une clé",
-      checking: `Vérification de la clé auprès de ${name}…`,
-      empty: `Collez votre clé ${name}.`,
-      malformed: `Cela ne ressemble pas à une clé ${name}.`,
-      refused: `${name} a refusé cette clé.`,
-      expired: `Votre clé ${name} a expiré : remplacez-la.`,
-      forgotten: "Clé oubliée sur cet appareil.",
-      missing: (names) => `Cette recherche demande une clé ${names}. Saisissez-la, ou choisissez un autre modèle dans les réglages.`,
-      embeddings: "Les embeddings demandent une clé OpenAI ou Google.",
-      and: " et ",
-    };
-  }
-  return {
-    title: `Your ${name} API key`,
-    intro: `Optional. With a ${name} key, Settings also offers the ${family} models for the search steps; the voice stays on OpenAI. Each search that uses them is billed to this key.`,
-    privacy: `Your browser keeps the key in a cookie that no script of the page can read. It is sent only to this site's server, which passes it to the movie database API for your own searches; it is never logged or stored there.`,
-    label: `${name} API key`,
-    remember: "Remember on this device",
-    save: "Use this key",
-    cancel: "Cancel",
-    forget: "Forget my key",
-    getKey: "Get a key",
-    checking: `Checking the key with ${name}…`,
-    empty: `Paste your ${name} key.`,
-    malformed: `That is not the shape of a ${name} key.`,
-    refused: `${name} refused this key.`,
-    expired: `Your ${name} key has expired: replace it.`,
-    forgotten: "Key forgotten on this device.",
-    menuTitle: `${name} key`,
-    menuText: `Optional: the ${family} models for the search.`,
-    missing: (names) => `This search needs a ${names} key. Enter it, or pick another model in Settings.`,
-    embeddings: "Embeddings need an OpenAI or a Google key.",
-    and: " and ",
-  };
+  return pageText(`provider_key.${key}`, { provider: name, family: provider === "google" ? "Gemini" : "Claude", ...values });
 }
 
 function providerKeyRememberFlag(provider) {
@@ -1473,19 +1159,18 @@ function openProviderKeyDialog(provider, { message = "" } = {}) {
   }
   keyDialogProvider = provider;
   openAIKeyPendingAction = null;
-  const t = providerKeyTexts(provider);
-  openAIKeyDialog.querySelector(".openaiKeyTitle").textContent = t.title;
-  openAIKeyDialog.querySelector(".openaiKeyIntro").textContent = t.intro;
-  openAIKeyDialog.querySelector(".openaiKeyPrivacy").textContent = t.privacy;
-  openAIKeyDialog.querySelector(".openaiKeyLabelText").textContent = t.label;
-  openAIKeyDialog.querySelector(".openaiKeyRememberText").textContent = t.remember;
-  openAIKeyDialog.querySelector(".openaiKeySave").textContent = t.save;
-  openAIKeyDialog.querySelector(".openaiKeyCancel").textContent = t.cancel;
+  openAIKeyDialog.querySelector(".openaiKeyTitle").textContent = providerKeyText(provider, "title");
+  openAIKeyDialog.querySelector(".openaiKeyIntro").textContent = providerKeyText(provider, "intro");
+  openAIKeyDialog.querySelector(".openaiKeyPrivacy").textContent = providerKeyText(provider, "privacy");
+  openAIKeyDialog.querySelector(".openaiKeyLabelText").textContent = providerKeyText(provider, "label");
+  openAIKeyDialog.querySelector(".openaiKeyRememberText").textContent = providerKeyText(provider, "remember");
+  openAIKeyDialog.querySelector(".openaiKeySave").textContent = providerKeyText(provider, "save");
+  openAIKeyDialog.querySelector(".openaiKeyCancel").textContent = providerKeyText(provider, "cancel");
   const forgetButton = openAIKeyDialog.querySelector(".openaiKeyForget");
-  forgetButton.textContent = t.forget;
+  forgetButton.textContent = providerKeyText(provider, "forget");
   forgetButton.hidden = !extraKeyPresent[provider];
   const getLink = openAIKeyDialog.querySelector(".openaiKeyGet");
-  getLink.textContent = t.getKey;
+  getLink.textContent = providerKeyText(provider, "get_key");
   getLink.href = info.page;
   openAIKeyDialog.querySelector("#openaiKeyRemember").checked = providerKeyRemembered(provider);
   const input = openAIKeyDialog.querySelector("#openaiKeyInput");
@@ -1514,14 +1199,13 @@ function openMissingProviderKeyDialog(detail) {
     }
     return;
   }
-  const t = providerKeyTexts(target);
-  const names = missing.map((provider) => MODEL_PROVIDER_LABELS[provider] || provider).join(t.and);
+  const names = missing.map((provider) => MODEL_PROVIDER_LABELS[provider] || provider).join(providerKeyText(target, "and"));
   const parts = [];
   if (oneOf.length) {
-    parts.push(t.embeddings);
+    parts.push(providerKeyText(target, "embeddings"));
   }
   if (names) {
-    parts.push(t.missing(names));
+    parts.push(providerKeyText(target, "missing", { names }));
   }
   clientLog("provider_key_missing", { missing_providers: missing, embeddings_need_one_of: oneOf });
   openProviderKeyDialog(target, { message: parts.join(" ") });
@@ -1537,7 +1221,7 @@ function openExpiredKeyDialog(detail) {
   clientLog("provider_key_expired", { expired_providers: expired });
   const target = expired.find((provider) => EXTRA_KEY_PROVIDERS[provider]);
   if (target) {
-    openProviderKeyDialog(target, { message: providerKeyTexts(target).expired });
+    openProviderKeyDialog(target, { message: providerKeyText(target, "expired") });
   } else if (expired.includes("openai")) {
     openOpenAIKeyDialog({ reason: "openai_key_expired" });
   }
@@ -1545,21 +1229,20 @@ function openExpiredKeyDialog(detail) {
 
 async function submitProviderKey(provider) {
   const info = EXTRA_KEY_PROVIDERS[provider];
-  const t = providerKeyTexts(provider);
   const input = openAIKeyDialog.querySelector("#openaiKeyInput");
   const key = input.value.trim();
   if (!key) {
-    setOpenAIKeyStatus(t.empty, "error");
+    setOpenAIKeyStatus(providerKeyText(provider, "empty"), "error");
     return;
   }
   if (!/^[A-Za-z0-9_-]{20,512}$/.test(key)) {
-    setOpenAIKeyStatus(t.malformed, "error");
+    setOpenAIKeyStatus(providerKeyText(provider, "malformed"), "error");
     return;
   }
   const saveButton = openAIKeyDialog.querySelector(".openaiKeySave");
   const remember = openAIKeyDialog.querySelector("#openaiKeyRemember").checked;
   saveButton.disabled = true;
-  setOpenAIKeyStatus(t.checking, "busy");
+  setOpenAIKeyStatus(providerKeyText(provider, "checking"), "busy");
   try {
     const response = await window.fetch(appUrl(info.endpoint), {
       method: "POST",
@@ -1569,7 +1252,7 @@ async function submitProviderKey(provider) {
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       const code = body?.detail?.error_code || "";
-      setOpenAIKeyStatus(code === "provider_key_refused" ? t.refused : (body?.detail?.error || t.refused), "error");
+      setOpenAIKeyStatus(code === "provider_key_refused" ? providerKeyText(provider, "refused") : (body?.detail?.error || providerKeyText(provider, "refused")), "error");
       clientLog("provider_key_check", { provider, ok: false, code });
       return;
     }
@@ -1649,14 +1332,14 @@ function setupOpenAIKeyDialog() {
     if (EXTRA_KEY_PROVIDERS[keyDialogProvider]) {
       const provider = keyDialogProvider;
       forgetProviderKey(provider);
-      setOpenAIKeyStatus(providerKeyTexts(provider).forgotten, "ok");
+      setOpenAIKeyStatus(providerKeyText(provider, "forgotten"), "ok");
       updateKeyTabs();
       clientLog("provider_key_forgotten", { provider });
       return;
     }
     forgetOpenAIKey();
     setupTaskModelSettings();  // the OpenAI models leave Settings
-    setOpenAIKeyStatus(openAIKeyTexts().forgotten, "ok");
+    setOpenAIKeyStatus(pageText("openai_key.forgotten"), "ok");
     updateKeyTabs();
     clientLog("openai_key_forgotten", {});
   });
@@ -1665,8 +1348,8 @@ function setupOpenAIKeyDialog() {
   // One entry for the three keys (2026-12-15): the dialog opens on the OpenAI tab.
   const menuIndex = document.querySelector("#appMenuIndexScreen");
   if (menuIndex) {
-    appendKeyMenuItem(menuIndex, "appMenuOpenAIKeyButton", pageFr("API keys"),
-      pageFr("OpenAI, Google, Anthropic: enter, change or forget your keys."),
+    appendKeyMenuItem(menuIndex, "appMenuOpenAIKeyButton", pageText("menu.api_keys"),
+      pageText("menu.api_keys_hint"),
       () => openOpenAIKeyDialog());
   }
 }
@@ -2146,9 +1829,9 @@ function updateAppMenuToggles() {
 }
 
 const APP_MENU_SCREEN_TITLES = {
-  index: "Menu",
-  settings: "Settings",
-  about: "About",
+  index: "menu.title",
+  settings: "menu.settings",
+  about: "menu.about",
 };
 
 function appMenuScreenElement(screenName) {
@@ -2224,7 +1907,7 @@ function setAppMenuScreen(screenName, { focus = true, returnFocus = null } = {})
   });
   appMenuDrawer.dataset.menuScreen = nextScreen;
   if (appMenuTitle) {
-    appMenuTitle.textContent = pageFr(APP_MENU_SCREEN_TITLES[nextScreen]);
+    appMenuTitle.textContent = pageText(APP_MENU_SCREEN_TITLES[nextScreen]);
   }
   if (appMenuBackButton) {
     appMenuBackButton.hidden = nextScreen === "index";
@@ -2523,24 +2206,19 @@ function buildResultFeedbackRow(context) {
   }
   // Every string is taken now, in the language of this result: the status line is written after
   // an await, when activeUiLanguage may already belong to a later turn.
+  const say = (key) => textIn(normalizeUiLanguage(activeUiLanguage), `feedback.${key}`);
   const text = {
-    prompt: uiText("Was this result right?", "Ce résultat est-il juste ?"),
-    up: uiText("Yes, this result is right", "Oui, ce résultat est juste"),
-    down: uiText("No, this result is wrong", "Non, ce résultat est faux"),
-    comment: uiText("Optional comment", "Commentaire facultatif"),
-    placeholder: uiText("Add a comment (optional)", "Un commentaire ? (facultatif)"),
-    send: uiText("Send", "Envoyer"),
-    skip: uiText("Skip", "Passer"),
-    sending: uiText("Sending…", "Envoi…"),
-    thanks: uiText("Thanks", "Merci"),
-    thanksDown: uiText(
-      "This answer will be recomputed next time.",
-      "Cette réponse sera recalculée la prochaine fois."
-    ),
-    failed: uiText(
-      "Your feedback could not be sent. Try again.",
-      "Votre avis n'a pas pu être envoyé. Réessayez."
-    ),
+    prompt: say("prompt"),
+    up: say("up"),
+    down: say("down"),
+    comment: say("comment"),
+    placeholder: say("placeholder"),
+    send: say("send"),
+    skip: say("skip"),
+    sending: say("sending"),
+    thanks: say("thanks"),
+    thanksDown: say("thanks_down"),
+    failed: say("failed"),
   };
   const key = resultFeedbackKey(context);
 
@@ -3316,13 +2994,13 @@ function hasQuestionToSend() {
 function realtimeUnavailableReason() {
   const PeerConnection = getPeerConnectionConstructor();
   if (!window.isSecureContext) {
-    return "Voice requires HTTPS";
+    return pageText("errors.voice_needs_https");
   }
   if (!PeerConnection) {
-    return "Voice not supported here";
+    return pageText("errors.voice_unsupported");
   }
   if (!navigator.mediaDevices?.getUserMedia) {
-    return "Microphone not supported here";
+    return pageText("errors.microphone_unsupported");
   }
   return "";
 }
@@ -3346,13 +3024,13 @@ function chooseDictationMimeType() {
 
 function dictationUnavailableReason() {
   if (!window.isSecureContext) {
-    return "Dictation requires HTTPS";
+    return pageText("errors.dictation_needs_https");
   }
   if (!navigator.mediaDevices?.getUserMedia) {
-    return "Microphone not supported here";
+    return pageText("errors.microphone_unsupported");
   }
   if (typeof MediaRecorder !== "function") {
-    return "Recording not supported here";
+    return pageText("errors.recording_unsupported");
   }
   return "";
 }
@@ -3372,9 +3050,9 @@ function updateMicrophoneToggle() {
   const microphoneOpen = sessionRunning && userMicrophoneOpen;
   const unavailableReason = sessionRunning ? "" : realtimeUnavailableReason();
   const disabled = sessionRunning ? !liveAudioSender || manuallyStopped : Boolean(unavailableReason);
-  const label = pageFr(unavailableReason || (sessionRunning
-    ? microphoneOpen ? "Turn microphone off" : "Turn microphone on"
-    : "Start voice conversation"));
+  const label = unavailableReason || pageText(sessionRunning
+    ? microphoneOpen ? "controls.mic_off" : "controls.mic_on"
+    : "controls.start_voice");
   microphoneToggleButton.classList.toggle("isClosed", !microphoneOpen);
   microphoneToggleButton.disabled = disabled;
   microphoneToggleButton.setAttribute("aria-pressed", String(microphoneOpen));
@@ -3404,19 +3082,20 @@ function realtimeSupportSnapshot(reason) {
 function explainWebRtcUnavailable() {
   const snapshot = realtimeSupportSnapshot("webrtc unavailable");
   if (/Apple Watch|Watch/i.test(navigator.userAgent) || /Watch/i.test(navigator.platform)) {
-    return "Voice is not supported on Apple Watch. Use typed questions on the watch, or use voice on iPhone Safari.";
+    return pageText("errors.webrtc_watch");
   }
   if (!snapshot.isSecureContext) {
-    return "WebRTC is unavailable because this page is not running in a secure browser context. On iPhone, open the HTTPS deployment URL directly in Safari, for example https://www.vaugouin.com/voice-agent/.";
+    return pageText("errors.webrtc_insecure");
   }
   if (/iPhone|iPad|iPod/.test(navigator.userAgent)) {
-    return "WebRTC is unavailable in this iOS Safari context. Open the HTTPS deployment URL directly in Safari, make sure WebRTC is enabled in Safari settings, and keep the tab in the foreground.";
+    return pageText("errors.webrtc_ios");
   }
-  return "WebRTC is not available in this browser. Use a browser that exposes RTCPeerConnection over HTTPS.";
+  return pageText("errors.webrtc_missing");
 }
 
-function setStatus(text, state = "idle") {
-  statusText.textContent = pageFr(text);
+// `key`: a text of app/lang, "status.…".
+function setStatus(key, state = "idle") {
+  statusText.textContent = pageText(key);
   statusDot.classList.toggle("live", state === "live");
   statusDot.classList.toggle("error", state === "error");
 }
@@ -5486,7 +5165,7 @@ function askText2SqlFollowUp(text) {
       sendTypedRealtimeTurn(question);
     } else {
       pendingRealtimeTextTurns.push(question);
-      setStatus("Connecting for voice reply", "live");
+      setStatus("status.connecting_for_voice_reply", "live");
     }
     return;
   }
@@ -10141,7 +9820,7 @@ function handleTypedRepresentationRequest(text) {
   const reply = text2SqlRequestedViewReply(result, lang);
   addRetainedContext({ type: "assistant", text: reply });
   showSubtitleText(reply);
-  setStatus("Text response", "live");
+  setStatus("status.text_response", "live");
   return true;
 }
 
@@ -12335,7 +12014,7 @@ async function runBrief(request, key, title) {
   } catch (error) {
     clientLog("brief_error", { tool_name: request.toolName, error: error.message }, "error");
     if (liveBriefRow(key)) {
-      showSubtitleText(pageFr("The briefing could not be prepared. Try again in a moment."));
+      showSubtitleText(pageText("errors.briefing"));
     }
   } finally {
     briefInFlightKey = "";
@@ -14081,26 +13760,16 @@ let personaCatalog = [];
 let personaIntroAudio = null;
 
 function personaDisplayName(persona) {
-  if (browserLanguage() === "fr" && PERSONA_NAMES_FR[persona.slug]) return PERSONA_NAMES_FR[persona.slug];
-  // Labels carry a note for the reader of /souls ("Chatterbox (test persona)"): not for a button.
-  return String(persona.label || persona.slug).replace(/\s*\(.*\)\s*$/, "");
+  // A persona added on the server before its name is in app/lang: the server's English label, less the
+  // note for the reader of /souls ("Chatterbox (test persona)").
+  return findText(pageLanguage(), `personas.${persona.slug}`)
+    || String(persona.label || persona.slug).replace(/\s*\(.*\)\s*$/, "");
 }
-
-// The server's labels are in English.
-const PERSONA_NAMES_FR = {
-  default: "Complice de cinéma",
-  chatterbox: "Moulin à paroles",
-  "companion-fr": "Complice de cinéma, en français",
-  "french-brise": "Cinéma français, Brise",
-  "french-sillage": "Cinéma français, Sillage",
-  scholar: "Esprit érudit",
-  "video-store": "Vendeur de vidéoclub",
-};
 
 // On a button of a message in the persona's own language. "French cinema, Brise" in Settings: here
 // everything around already says French.
 function personaOfferLabel(persona) {
-  return persona.slug === FRENCH_DEFAULT_SOUL ? "Tout le cinéma" : personaDisplayName(persona).split(",").pop().trim();
+  return persona.slug === FRENCH_DEFAULT_SOUL ? textIn(persona.language, "persona_offer.whole_cinema") : personaDisplayName(persona).split(",").pop().trim();
 }
 
 function renderPersonaPicker(souls, activeSlug) {
@@ -14152,11 +13821,8 @@ function choosePersona(slug) {
   }
   applyPersonaChoice(persona);
   if (personaPickerHint) {
-    personaPickerHint.textContent = sessionRunning
-      ? pageText(`${personaDisplayName(persona)} answers from your next session.`,
-        `${personaDisplayName(persona)} vous répondra à la prochaine conversation.`)
-      : pageText(`${personaDisplayName(persona)} answers you. Saved on this device.`,
-        `${personaDisplayName(persona)} vous répond désormais. Enregistré sur cet appareil.`);
+    personaPickerHint.textContent = pageText(sessionRunning ? "settings.persona_next" : "settings.persona_now",
+      { persona: personaDisplayName(persona) });
   }
   playPersonaIntro(persona);
   clientLog("persona_selected", { soul: slug, voice: persona.voice || "", session_running: sessionRunning });
@@ -14371,7 +14037,7 @@ function renderAppMessage(message) {
   const dismiss = document.createElement("button");
   dismiss.type = "button";
   dismiss.className = "appMessageDismiss";
-  dismiss.textContent = message.dismissLabel || "No thanks";
+  dismiss.textContent = message.dismissLabel || pageText("messages.dismiss");
   dismiss.addEventListener("click", () => closeAppMessage("dismissed"));
   actions.append(dismiss);
   appMessageElement.lang = message.lang || "en";
@@ -14469,16 +14135,13 @@ function considerPersonaOffer(text) {
   }
   const personas = personasToOffer(language);
   if (!personas.length) return;
-  const french = language === "fr";
   enqueueAppMessage({
     id: `persona-offer-${language}`,
     priority: APP_MESSAGE_PRIORITY.recommendation,
     lang: language,
-    title: french ? "Continuer en français ?" : "Continue in English?",
-    text: french
-      ? "Avec une voix française."
-      : "With an English-speaking voice.",
-    dismissLabel: french ? "Non merci" : "No thanks",
+    title: textIn(language, "persona_offer.title"),
+    text: textIn(language, "persona_offer.text"),
+    dismissLabel: textIn(language, "messages.dismiss"),
     isEligible: () => conversationPersona()?.language !== language,
     actions: personas.map((persona) => ({
       id: persona.slug,
@@ -14497,7 +14160,7 @@ function switchConversationPersona(persona) {
   // No session: the next one opens with the new persona.
   if (!sessionRunning || manuallyStopped) return;
   personaSwitchPending = { persona, since: Date.now(), reopened: false };
-  setStatus("Switching voice", "live");
+  setStatus("status.switching_voice", "live");
   advancePersonaSwitch();
 }
 
@@ -14534,7 +14197,7 @@ function advancePersonaSwitch() {
     clientLog("reconnect_failed", { name: error.name, message: error.message }, "error");
     clearPersonaSwitch();
     cleanupConnection();
-    setStatus("Disconnected", "error");
+    setStatus("status.disconnected", "error");
     setSessionRunning(false);
   });
 }
@@ -14736,34 +14399,32 @@ function tipMomentIsQuiet() {
     && !personaSwitchPending && !questionInput.value.trim();
 }
 
-function tipCandidates(french) {
+function tipCandidates(language) {
   const rows = tipListOnScreen();
   const view = rows.length ? t2sView : null;
   const chips = t2sView?.body?.isConnected && !resultsPanel.hidden ? t2sView.chips : [];
   const otherView = TIP_VIEW_ORDER.find((rep) => chips.includes(rep) && rep !== t2sView.rep);
   const first = rows[0]?.data || rows[0];
   const ask = (question) => ({ label: question, asks: true, run: () => runShowcaseQuestion(question) });
-  const say = (fr, en) => (french ? fr : en);
+  const say = (key) => textIn(language, `tips.${key}`);
   // No tip builds a question from the search on screen ("...: which one is the oldest?"): such a
   // question is never in the cache.
-  const [award] = exampleQuestionsAmong(french ? "fr" : "en",
-    [say("Qui a remporté l'Oscar de la meilleure actrice en 1982 ?", "Who won the Academy Award for Best Actress in 1982?")]);
+  const [award] = exampleQuestionsAmong(language, textIn(language, "tips.awards_examples"));
   return [
     {
       name: "card",
       when: Boolean(view && [...T2S_GRID_REPRESENTATIONS, "cover-flow"].includes(view.rep) && detailRequestFromRecord(first)),
-      title: say("Chaque affiche s'ouvre", "Every poster opens"),
-      text: say("Touchez-la pour voir la fiche, ou demandez-la à voix haute.", "Tap it for the full page, or ask for it out loud."),
-      action: { label: say("Ouvrir la première", "Open the first one"), run: () => showRecordDetail(first).catch((error) => log("tip card error", error.message)) },
+      title: say("card_title"),
+      text: say("card_text"),
+      action: { label: say("card_action"), run: () => showRecordDetail(first).catch((error) => log("tip card error", error.message)) },
     },
     {
       name: "view",
       when: Boolean(otherView) && tipConversation.views >= 2,
-      title: say("Ce résultat existe sous d'autres formes", "This result has other forms"),
-      text: say("Choisissez-en une avec les boutons au-dessus, ou demandez-la-moi.",
-        "Pick one with the buttons above it, or just ask me for it."),
+      title: say("view_title"),
+      text: say("view_text"),
       action: {
-        label: text2SqlRepresentationLabel(otherView, french ? "fr" : "en"),
+        label: text2SqlRepresentationLabel(otherView, language),
         run: () => { learnTip("view"); switchText2SqlRepresentation(otherView); },
       },
     },
@@ -14771,18 +14432,17 @@ function tipCandidates(french) {
       name: "awards",
       when: Boolean(award) && tipConversation.questions >= 3 && tipConversation.entities.length > 0
         && tipConversation.entities.every((entity) => ["movie", "serie", "person"].includes(entity)),
-      title: say("Je connais aussi les récompenses", "I know the awards too"),
-      text: say("Palmes, Oscars, César : demandez qui les a gagnés.", "Palme d'Or, Oscars, César: ask who won them."),
+      title: say("awards_title"),
+      text: say("awards_text"),
       action: ask(award),
     },
     {
       name: "voice",
       when: tipConversation.typed >= 3 && !(sessionRunning && userMicrophoneOpen) && !realtimeUnavailableReason(),
-      title: say("Vous pouvez aussi me parler", "You can also talk to me"),
-      text: say("Posez vos questions à voix haute, et interrompez-moi quand vous voulez.",
-        "Ask your questions out loud, and interrupt me whenever you like."),
+      title: say("voice_title"),
+      text: say("voice_text"),
       action: {
-        label: say("Ouvrir le micro", "Open the microphone"),
+        label: say("voice_action"),
         run: () => { if (!(sessionRunning && userMicrophoneOpen)) toggleMicrophone(); },
       },
     },
@@ -14791,23 +14451,23 @@ function tipCandidates(french) {
 
 function offerTip() {
   if (!tipsEnabled() || tipConversation.shown >= TIP_MAX_PER_CONVERSATION) return;
-  const french = activeUiLanguage === "fr";
+  const language = normalizeUiLanguage(activeUiLanguage);
   const seen = appMessagesSeenOnDevice();
-  const tip = tipCandidates(french).find(({ name, when }) => when && !tipsLearned.has(name)
+  const tip = tipCandidates(language).find(({ name, when }) => when && !tipsLearned.has(name)
     && !seen.includes(`tip-${name}`) && !appMessagesSeen.has(`tip-${name}`));
   if (!tip) return;
   // In the demo a question is paid by the visitor: the button says so, as the welcome does.
   const usd = (spokenQuestionUsd ?? WELCOME_SPOKEN_QUESTION_USD).toFixed(2);
   const price = !BYOK_REQUIRED || !tip.action.asks ? ""
-    : french ? ` Environ ${usd.replace(".", ",")} $ sur votre clé.` : ` About $${usd} on your key.`;
+    : textIn(language, "tips.price", { usd: usdIn(language, usd) });
   const question = tipConversation.questions;
   enqueueAppMessage({
     id: `tip-${tip.name}`,
     priority: APP_MESSAGE_PRIORITY.tip,
-    lang: french ? "fr" : "en",
+    lang: language,
     title: tip.title,
     text: tip.text + price,
-    dismissLabel: french ? "Non merci" : "No thanks",
+    dismissLabel: textIn(language, "messages.dismiss"),
     oncePer: "device",
     expiresMs: 10000,
     // It speaks of the answer on screen: not after the next question, nor over a voice.
@@ -14846,84 +14506,9 @@ function browserLanguage() {
   return normalizeUiLanguage(navigator.languages?.[0] || navigator.language || "en");
 }
 
-function welcomeTexts(language, usd) {
-  if (language === "fr") {
-    const price = usd.toFixed(2).replace(".", ",");
-    return {
-      introTitle: "Parlez cinéma avec moi",
-      introText: "Posez vos questions sur les films, les séries et ceux qui les font, à voix haute ou par écrit. "
-        + "Je vous réponds en parlant, et les affiches, les classements et les fiches s'affichent à l'écran.",
-      examples: exampleQuestionsAmong("fr", ["Quels acteurs ont joué le Joker ?", "Quels sont les meilleurs films romantiques ?",
-        "Quels sont les 10 films Pixar qui ont rapporté le plus d'argent ?"], 3),
-      begin: "Commencer",
-      look: "Regarder d'abord",
-      keyTitle: "Votre clé OpenAI",
-      keyText: `Cette démo utilise votre propre compte OpenAI : comptez environ ${price} $ par question parlée. `
-        + "Il faut une clé API et un peu de crédit sur ce compte ; un abonnement ChatGPT ne suffit pas.",
-      keyGet: "Créer une clé chez OpenAI",
-      keyLabel: "Clé API OpenAI",
-      keyRemember: "S'en souvenir 30 jours sur cet appareil",
-      keyPrivacy: "Votre navigateur garde la clé dans un cookie qu'aucun script de la page ne peut lire. Le serveur de ce site "
-        + "la transmet à OpenAI et à l'API de la base de films pour vos seules demandes, sans l'enregistrer. Les réponses vont dans un cache partagé.",
-      keyUse: "Utiliser cette clé",
-      keyLater: "Plus tard",
-      keyNext: "Continuer",
-      check: {
-        checking: "Vérification de la clé auprès d'OpenAI…",
-        empty: "Collez une clé qui commence par sk-.",
-        malformed: "Cela ne ressemble pas à une clé OpenAI.",
-        refused: "OpenAI a refusé cette clé.",
-        failed: "La clé n'a pas pu être vérifiée. Réessayez.",
-        missing: (models) => `Clé acceptée, mais ce compte n'a pas accès à : ${models}. La voix ou les réponses peuvent échouer.`,
-      },
-      askTitle: "Posez votre première question",
-      askText: "Ouvrez le micro et dites par exemple :",
-      askNoVoice: "Le micro n'est pas disponible dans ce navigateur. Écrivez par exemple :",
-      personaText: (english) => "Qui vous répond ? Trois voix françaises : une pour tout le cinéma, et Brise et Sillage, "
-        + `spécialistes du cinéma francophone. ${english} a une voix anglophone.`,
-      personaLabel: "Qui vous répond",
-      mic: "Ouvrir le micro",
-      run: "Lancer cet exemple",
-      type: "Écrire plutôt",
-      deniedTitle: "Le micro est resté fermé",
-      deniedText: "Le navigateur n'a pas pu l'ouvrir. Vous pouvez écrire vos questions.",
-      deniedAction: "Écrire une question",
-      deniedClose: "Fermer",
-    };
-  }
-  return {
-    introTitle: "Talk movies with me",
-    introText: "Ask about films, series and the people who make them, out loud or in writing. "
-      + "I answer by voice, and posters, rankings and details appear on screen.",
-    examples: exampleQuestionsAmong("en", ["Which actors have played the Joker?", "What are the best romance movies?",
-      "Which 10 Pixar films made the most money?"], 3),
-    begin: "Get started",
-    look: "Look around first",
-    keyTitle: "Your OpenAI key",
-    keyText: `This demo runs on your own OpenAI account: count about $${usd.toFixed(2)} per spoken question. `
-      + "You need an API key and some credit on that account; a ChatGPT subscription is not enough.",
-    keyGet: "Create a key at OpenAI",
-    keyLabel: "OpenAI API key",
-    keyRemember: "Remember for 30 days on this device",
-    keyPrivacy: "Your browser keeps the key in a cookie that no script of the page can read. This site's server passes it "
-      + "to OpenAI and to the movie database API for your own requests only, and does not store it. Answers go into a shared cache.",
-    keyUse: "Use this key",
-    keyLater: "Later",
-    keyNext: "Continue",
-    check: { ...openAIKeyTexts(), failed: "The key could not be checked. Try again." },
-    askTitle: "Ask your first question",
-    askText: "Open the microphone and say, for instance:",
-    askNoVoice: "The microphone is not available in this browser. Type, for instance:",
-    personaText: () => "",
-    personaLabel: "Who answers you",
-    mic: "Open the microphone",
-    run: "Run this example",
-    type: "Type instead",
-    deniedTitle: "The microphone stayed closed",
-    deniedText: "The browser could not open it. You can type your questions.",
-    deniedAction: "Type a question",
-    deniedClose: "Close",
-  };
+function welcomeExamples() {
+  const language = browserLanguage();
+  return exampleQuestionsAmong(language, textIn(language, "welcome.examples"), 3);
 }
 
 function welcomeStepsNeeded() {
@@ -14955,7 +14540,7 @@ function openWelcome({ resume = false } = {}) {
   const stored = resume ? storedWelcomeStep() : "";
   // The key was the step reached, and there is one now: on to the question.
   const first = stored === "key" && !welcomeSteps.includes("key") ? "ask" : stored;
-  welcomeDialog.lang = browserLanguage();
+  welcomeDialog.lang = pageLanguage();
   renderWelcomeStep(welcomeSteps.includes(first) ? first : "intro");
   welcomeDialog.showModal();
   welcomeDialog.querySelector(".welcomeTitle")?.focus({ preventScroll: true });
@@ -15010,28 +14595,27 @@ function renderWelcomeStep(step) {
   welcomeStep = step;
   storeWelcomeStep(step);
   clientLog("welcome_step", { step });
-  const t = welcomeTexts(browserLanguage(), spokenQuestionUsd ?? WELCOME_SPOKEN_QUESTION_USD);
   const form = welcomeElement("form", "welcomeForm");
   form.noValidate = true;
-  const title = welcomeElement("h2", "welcomeTitle", { intro: t.introTitle, key: t.keyTitle, ask: t.askTitle }[step]);
+  const title = welcomeElement("h2", "welcomeTitle", pageText(`welcome.${step}_title`));
   title.id = "welcomeTitle";
   title.tabIndex = -1;
   form.append(welcomeElement("p", "welcomeProgress", `${welcomeSteps.indexOf(step) + 1} / ${welcomeSteps.length}`), title);
   let submit = () => {};
   if (step === "intro") {
     const examples = welcomeElement("ul", "welcomeExamples");
-    examples.append(...t.examples.map((question) => {
+    examples.append(...welcomeExamples().map((question) => {
       const item = document.createElement("li");
       item.append(welcomeExample(question));
       return item;
     }));
     submit = () => renderWelcomeStep(welcomeSteps[1]);
-    form.append(welcomeElement("p", "welcomeText", t.introText), examples,
-      welcomeActions([t.begin], [t.look, () => closeWelcome("look_first")]));
+    form.append(welcomeElement("p", "welcomeText", pageText("welcome.intro_text")), examples,
+      welcomeActions([pageText("welcome.begin")], [pageText("welcome.look"), () => closeWelcome("look_first")]));
   } else if (step === "key") {
-    submit = renderWelcomeKey(form, t);
+    submit = renderWelcomeKey(form);
   } else {
-    submit = renderWelcomeAsk(form, t);
+    submit = renderWelcomeAsk(form);
   }
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -15042,12 +14626,13 @@ function renderWelcomeStep(step) {
   title.focus({ preventScroll: true });
 }
 
-function renderWelcomeKey(form, t) {
-  const link = welcomeElement("a", "openaiKeyGet", t.keyGet);
+function renderWelcomeKey(form) {
+  const usd = usdIn(pageLanguage(), (spokenQuestionUsd ?? WELCOME_SPOKEN_QUESTION_USD).toFixed(2));
+  const link = welcomeElement("a", "openaiKeyGet", pageText("welcome.key_get"));
   link.href = OPENAI_KEY_PAGE;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
-  const label = welcomeElement("label", "openaiKeyLabel", t.keyLabel);
+  const label = welcomeElement("label", "openaiKeyLabel", pageText("welcome.key_label"));
   const input = document.createElement("input");
   input.type = "password";
   input.autocomplete = "off";
@@ -15059,17 +14644,17 @@ function renderWelcomeKey(form, t) {
   const remember = document.createElement("input");
   remember.type = "checkbox";
   remember.checked = openAIKeyRemembered();
-  rememberLabel.append(remember, t.keyRemember);
+  rememberLabel.append(remember, pageText("welcome.key_remember"));
   const status = welcomeElement("p", "openaiKeyStatus");
   status.setAttribute("role", "status");
   const setStatusLine = (text, kind) => {
     status.textContent = text;
     status.dataset.kind = kind;
   };
-  const actions = welcomeActions([t.keyUse], [t.keyLater, () => closeWelcome("key_later")]);
+  const actions = welcomeActions([pageText("welcome.key_use")], [pageText("welcome.key_later"), () => closeWelcome("key_later")]);
   const use = actions.firstElementChild;
-  form.append(welcomeElement("p", "welcomeText", t.keyText), link, label, rememberLabel, status, actions,
-    welcomeElement("p", "openaiKeyPrivacy", t.keyPrivacy));
+  form.append(welcomeElement("p", "welcomeText", pageText("welcome.key_text", { usd })), link, label, rememberLabel, status, actions,
+    welcomeElement("p", "openaiKeyPrivacy", pageText("welcome.key_privacy")));
   let accepted = false;
   return async () => {
     if (accepted) {
@@ -15078,7 +14663,7 @@ function renderWelcomeKey(form, t) {
     }
     if (use.disabled) return;
     use.disabled = true;
-    const result = await checkOpenAIKey(input.value, remember.checked, t.check, setStatusLine);
+    const result = await checkOpenAIKey(input.value, remember.checked, setStatusLine, pageText("welcome.key_failed"));
     use.disabled = false;
     if (!result.ok) {
       input.focus();
@@ -15094,16 +14679,16 @@ function renderWelcomeKey(form, t) {
     // Accepted with a warning, left on screen until the visitor goes on.
     accepted = true;
     storeWelcomeStep("ask");
-    use.textContent = t.keyNext;
+    use.textContent = pageText("welcome.key_next");
   };
 }
 
-function renderWelcomeAsk(form, t) {
+function renderWelcomeAsk(form) {
   const voice = !realtimeUnavailableReason();
-  const example = t.examples[0];
+  const [example] = welcomeExamples();
   // Without the server's list there is no example to give: the buttons alone.
   if (example) {
-    form.append(welcomeElement("p", "welcomeText", voice ? t.askText : t.askNoVoice),
+    form.append(welcomeElement("p", "welcomeText", voice ? pageText("welcome.ask_text") : pageText("welcome.ask_no_voice")),
       welcomeExample(example, "welcomeSay"));
   }
   const personas = welcomePersonas();
@@ -15111,7 +14696,7 @@ function renderWelcomeAsk(form, t) {
     welcomePersonaAsked = true;
     const group = welcomeElement("div", "welcomePersonas");
     group.setAttribute("role", "radiogroup");
-    group.setAttribute("aria-label", t.personaLabel);
+    group.setAttribute("aria-label", pageText("welcome.persona_label"));
     group.append(...personas.map((persona) => {
       const button = welcomeElement("button", "personaChoice");
       button.type = "button";
@@ -15127,7 +14712,7 @@ function renderWelcomeAsk(form, t) {
       });
       return button;
     }));
-    form.append(welcomeElement("p", "welcomeText", t.personaText(personaDisplayName(personas.at(-1)))), group);
+    form.append(welcomeElement("p", "welcomeText", pageText("welcome.persona_text", { english: personaDisplayName(personas.at(-1)) })), group);
   }
   const run = () => {
     closeWelcome("example");
@@ -15142,7 +14727,7 @@ function renderWelcomeAsk(form, t) {
     // From the menu a session may already be listening: the switch would close the microphone.
     if (!(sessionRunning && userMicrophoneOpen)) toggleMicrophone();
   };
-  const choices = [...(voice ? [[t.mic, microphone]] : []), ...(example ? [[t.run, run]] : []), [t.type, type]];
+  const choices = [...(voice ? [[pageText("welcome.mic"), microphone]] : []), ...(example ? [[pageText("welcome.run"), run]] : []), [pageText("welcome.type"), type]];
   form.append(welcomeActions(...choices));
   return choices[0][1];
 }
@@ -15187,7 +14772,6 @@ function setupWelcome() {
 // The browser could not open the microphone: say it in words, with the other way in, and give back the
 // home screen, which start() had cleared.
 function offerTypingInstead() {
-  const t = welcomeTexts(browserLanguage(), WELCOME_SPOKEN_QUESTION_USD);
   if (resultsPanel.hidden) {
     launchShowcaseDismissed = false;
     void maybeShowLaunchShowcase();
@@ -15195,11 +14779,11 @@ function offerTypingInstead() {
   enqueueAppMessage({
     id: "microphone-denied",
     priority: APP_MESSAGE_PRIORITY.notice,
-    lang: browserLanguage(),
-    title: t.deniedTitle,
-    text: t.deniedText,
-    dismissLabel: t.deniedClose,
-    actions: [{ id: "type", label: t.deniedAction, run: () => questionInput.focus() }],
+    lang: pageLanguage(),
+    title: pageText("welcome.denied_title"),
+    text: pageText("welcome.denied_text"),
+    dismissLabel: pageText("welcome.denied_close"),
+    actions: [{ id: "type", label: pageText("welcome.denied_action"), run: () => questionInput.focus() }],
   });
 }
 
@@ -15745,7 +15329,7 @@ function canSendTypedRealtimeTurn() {
 function sendTypedRealtimeTurn(text, { createResponse = true } = {}) {
   userTurnSerial += 1;
   clearAgentAboutRequest();
-  setStatus("Thinking", "live");
+  setStatus("status.thinking", "live");
   liveTypedTurnPending = true;
   clientLog("live_text_sent", { length: text.length });
 
@@ -15771,7 +15355,7 @@ function sendTypedRealtimeTurn(text, { createResponse = true } = {}) {
   });
   const responseSent = !createResponse || sendEvent({ type: "response.create" });
   if (!inputSent || !responseSent) {
-    setStatus("Live text error", "error");
+    setStatus("status.live_text_error", "error");
     clientLog("live_text_error", { error: "data channel is not open" }, "error");
   }
 }
@@ -15927,7 +15511,7 @@ async function sendTextChatMessage(text, { source = "typed", imageRef = "" } = {
   userTurnSerial += 1;
   activeUiLanguage = detectUiLanguageFromText(text);
   addRetainedContext({ type: "user", text: transcript });
-  setStatus(attachedImageRef ? "Reading the photo" : "Thinking in text", "live");
+  setStatus(attachedImageRef ? "status.reading_the_photo" : "status.thinking_in_text", "live");
   // VOICE-AGENT-186: the waiting screen, on the typed path too, but only where it hides nothing.
   // A photo turn (the armed photo, passed in as `imageRef`) is a new question and wipes the
   // screen as the voice picture turn does. A question asked on an empty screen has nothing to
@@ -16033,7 +15617,7 @@ async function sendTextChatMessage(text, { source = "typed", imageRef = "" } = {
         type: "message", role: "user", content: [{ type: "input_text", text: photoContext.slice(0, 12000) }],
       } });
     }
-    setStatus("Text response", "live");
+    setStatus("status.text_response", "live");
     clientLog("text_chat_success", {
       model: output.model || "",
       source,
@@ -16053,7 +15637,7 @@ async function sendTextChatMessage(text, { source = "typed", imageRef = "" } = {
     }
     const message = `Text response failed: ${error.message}`;
     showSubtitleText(message);
-    setStatus("Text error", "error");
+    setStatus("status.text_error", "error");
     log("text chat error", error.message);
     clientLog("text_chat_error", { source, error: error.message }, "error");
   } finally {
@@ -16099,7 +15683,7 @@ async function sendTextMessage() {
       await sendLookVoiceTurn(imageRef, lookAttachedImage, { trigger: "typed" });
     } else {
       if (sessionRunning) {
-        showSubtitleText(pageFr("Voice session paused to look at the photo."));
+        showSubtitleText(pageText("photo.voice_paused"));
       }
       await sendTextChatMessage(text, { source: "look", imageRef });
     }
@@ -16134,7 +15718,7 @@ async function sendTextMessage() {
       sendTypedRealtimeTurn(text);
     } else {
       pendingRealtimeTextTurns.push(text);
-      setStatus("Connecting for voice reply", "live");
+      setStatus("status.connecting_for_voice_reply", "live");
       clientLog("realtime_text_queued", { length: text.length });
     }
     return;
@@ -16154,12 +15738,12 @@ async function sendTextMessage() {
         pendingRealtimeTextTurns = [];
         cleanupConnection();
         setSessionRunning(false);
-        setStatus("Text start failed", "error");
+        setStatus("status.text_start_failed", "error");
         clientLog("live_text_start_error", { message: error.message }, "error");
         throw error;
       }
     }
-    setStatus("Connecting for reply", "live");
+    setStatus("status.connecting_for_reply", "live");
   }
 }
 
@@ -16700,7 +16284,7 @@ function scheduleReconnect(reason, delayMs = 1500) {
   }
 
   if (reconnectAttempts >= maxReconnectAttempts) {
-    setStatus("Disconnected", "error");
+    setStatus("status.disconnected", "error");
     log("connection", "Realtime disconnected. Click Start to create a new session.");
     clientLog("reconnect_abandoned", { reason, reconnectAttempts }, "error");
     cleanupConnection();
@@ -16710,7 +16294,7 @@ function scheduleReconnect(reason, delayMs = 1500) {
 
   reconnectAttempts += 1;
 
-  setStatus("Reconnecting", "error");
+  setStatus("status.reconnecting", "error");
   log("connection", `reconnecting after ${reason} (attempt ${reconnectAttempts})`);
   clientLog("reconnect_scheduled", { reason, delayMs, reconnectAttempts }, "error");
 
@@ -16736,14 +16320,14 @@ function scheduleReconnect(reason, delayMs = 1500) {
       });
       reconnectAttempts = Math.max(0, reconnectAttempts - 1);
       pendingReconnectResume = null;
-      setStatus("Connected", "live");
+      setStatus("status.connected", "live");
       return;
     }
     reconnectInProgress = true;
     cleanupConnection();
     start({ reconnecting: true, textOnly: !userMicrophoneOpen }).catch((error) => {
       clientLog("reconnect_failed", { name: error.name, message: error.message }, "error");
-      setStatus("Disconnected", "error");
+      setStatus("status.disconnected", "error");
       setSessionRunning(false);
       log("reconnect failed", error.message);
     }).finally(() => {
@@ -16846,7 +16430,7 @@ function stopIdleDictation(reason = "manual", { discard = false } = {}) {
   dictationActive = false;
   dictationTranscribing = !dictationDiscard;
   clearDictationMonitor();
-  setStatus(dictationDiscard ? "Idle" : "Transcribing speech", dictationDiscard ? "idle" : "live");
+  setStatus(dictationDiscard ? "status.idle" : "status.transcribing_speech", dictationDiscard ? "idle" : "live");
   updateSessionButtons();
 
   if (dictationRecorder && dictationRecorder.state !== "inactive") {
@@ -16882,8 +16466,8 @@ async function finishIdleDictation(generation) {
   if (!chunks.length) {
     dictationTranscribing = false;
     resetDictationCaptureState();
-    setStatus("No speech detected", "error");
-    showSubtitleText(pageFr("I could not hear a question."));
+    setStatus("status.no_speech_detected", "error");
+    showSubtitleText(pageText("errors.no_question_heard"));
     clientLog("dictation_empty", { stopReason }, "error");
     updateSessionButtons();
     releaseWakeLock("dictation");
@@ -16894,8 +16478,8 @@ async function finishIdleDictation(generation) {
   if (!audioBlob.size) {
     dictationTranscribing = false;
     resetDictationCaptureState();
-    setStatus("No speech detected", "error");
-    showSubtitleText(pageFr("I could not hear a question."));
+    setStatus("status.no_speech_detected", "error");
+    showSubtitleText(pageText("errors.no_question_heard"));
     clientLog("dictation_empty_blob", { stopReason }, "error");
     updateSessionButtons();
     releaseWakeLock("dictation");
@@ -16916,8 +16500,8 @@ async function finishIdleDictation(generation) {
     }
     const transcript = String(output.text || "").trim();
     if (!transcript) {
-      setStatus("No speech detected", "error");
-      showSubtitleText(pageFr("I could not hear a question."));
+      setStatus("status.no_speech_detected", "error");
+      showSubtitleText(pageText("errors.no_question_heard"));
       clientLog("dictation_transcript_empty", { model: output.model || "" }, "error");
       return;
     }
@@ -16931,9 +16515,9 @@ async function finishIdleDictation(generation) {
     if (error.name === "AbortError") {
       return;
     }
-    const message = `Dictation failed: ${error.message}`;
+    const message = pageText("errors.dictation", { error: error.message });
     showSubtitleText(message);
-    setStatus("Dictation error", "error");
+    setStatus("status.dictation_error", "error");
     log("dictation error", error.message);
     clientLog("dictation_error", { error: error.message }, "error");
   } finally {
@@ -16966,7 +16550,7 @@ async function startIdleDictation() {
   dictationSilenceStartedAt = null;
 
   setConversationActive(true);
-  setStatus("Requesting microphone", "live");
+  setStatus("status.requesting_microphone", "live");
   updateSessionButtons();
   requestWakeLock("dictation");
 
@@ -17011,7 +16595,7 @@ async function startIdleDictation() {
     recorder.start(250);
     dictationActive = true;
     dictationTranscribing = false;
-    setStatus("Dictation listening", "live");
+    setStatus("status.dictation_listening", "live");
     updateSessionButtons();
     startDictationSilenceMonitor(stream, generation);
     dictationMaxTimer = window.setTimeout(() => {
@@ -17114,7 +16698,7 @@ async function toggleMicrophone() {
     userMicrophoneOpen = true;
     start().catch((error) => {
       const permissionDenied = error.name === "NotAllowedError" || error.name === "SecurityError";
-      setStatus(permissionDenied ? "Microphone permission denied" : "Voice start failed", "error");
+      setStatus(permissionDenied ? "status.microphone_permission_denied" : "status.voice_start_failed", "error");
       clientLog("live_voice_start_error", { message: error.message }, "error");
       cleanupConnection();
       setSessionRunning(false);
@@ -17146,7 +16730,7 @@ async function toggleMicrophone() {
       attachTrackDiagnostics(localAudioTrack, "microphone");
     } catch (error) {
       userMicrophoneOpen = false;
-      setStatus("Microphone unavailable", "error");
+      setStatus("status.microphone_unavailable", "error");
       clientLog("live_microphone_error", { message: error.message }, "error");
     }
   }
@@ -17381,8 +16965,8 @@ const LOOK_UPLOAD_MIME = "image/jpeg";
 // Arbitrage 4 of VOICE-AGENT-179: two entries now, photo library and camera, and a structure that
 // takes a third without a rewrite. Hence a list the menu is built from, not two hardcoded buttons.
 const LOOK_MENU_ITEMS = [
-  { id: "camera", label: "Take a photo", icon: "📷", source: "camera", requiresCamera: true },
-  { id: "library", label: "Choose from library", icon: "🖼️", source: "library" },
+  { id: "camera", label: "photo.take", icon: "📷", source: "camera", requiresCamera: true },
+  { id: "library", label: "photo.choose", icon: "🖼️", source: "library" },
 ];
 
 function lookFileInputFor(source) {
@@ -17422,7 +17006,7 @@ function buildLookMenu() {
     icon.textContent = item.icon;
     const label = document.createElement("span");
     label.className = "lookMenuItemLabel";
-    label.textContent = pageFr(item.label);
+    label.textContent = pageText(item.label);
     button.append(icon, label);
     button.addEventListener("click", () => {
       closeLookMenu();
@@ -17496,7 +17080,7 @@ async function decodeImageFile(file) {
     return await new Promise((resolve, reject) => {
       const image = new Image();
       image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error("The browser could not read this image"));
+      image.onerror = () => reject(new Error(pageText("photo.unreadable")));
       image.decoding = "async";
       image.src = objectUrl;
     });
@@ -17523,7 +17107,7 @@ async function prepareLookImage(file) {
   const sourceWidth = bitmap.width || bitmap.naturalWidth || 0;
   const sourceHeight = bitmap.height || bitmap.naturalHeight || 0;
   if (!sourceWidth || !sourceHeight) {
-    throw new Error("The browser could not read this image");
+    throw new Error(pageText("photo.unreadable"));
   }
   const size = lookScaledSize(sourceWidth, sourceHeight);
   const canvas = document.createElement("canvas");
@@ -17531,7 +17115,7 @@ async function prepareLookImage(file) {
   canvas.height = size.height;
   const context = canvas.getContext("2d");
   if (!context) {
-    throw new Error("This browser cannot prepare the photo");
+    throw new Error(pageText("photo.cannot_prepare"));
   }
   context.drawImage(bitmap, 0, 0, size.width, size.height);
   if (typeof bitmap.close === "function") {
@@ -17541,7 +17125,7 @@ async function prepareLookImage(file) {
     canvas.toBlob(resolve, LOOK_UPLOAD_MIME, LOOK_JPEG_QUALITY);
   });
   if (!blob) {
-    throw new Error("This browser could not encode the photo");
+    throw new Error(pageText("photo.cannot_encode"));
   }
   return {
     blob,
@@ -17587,7 +17171,7 @@ async function handleLookFile(file, source) {
   }
   const generation = ++lookCaptureGeneration;
   const startedAt = performance.now();
-  setStatus("Preparing the photo", "live");
+  setStatus("status.preparing_the_photo", "live");
   try {
     const prepared = await prepareLookImage(file);
     if (generation !== lookCaptureGeneration) {
@@ -17606,8 +17190,8 @@ async function handleLookFile(file, source) {
     if (generation !== lookCaptureGeneration) {
       return;
     }
-    const message = String(error?.message || error || "The photo could not be prepared");
-    setStatus("Photo error", "error");
+    const message = String(error?.message || error || pageText("photo.not_prepared"));
+    setStatus("status.photo_error", "error");
     showSubtitleText(message);
     log("look capture error", message);
     clientLog("look_capture_error", { source, stage: "prepare", error: message, bytes: file.size || 0 }, "error");
@@ -17683,7 +17267,7 @@ function hideLookDropVeil() {
 }
 
 function reportLookDropRefusal(message, details) {
-  setStatus("Photo error", "error");
+  setStatus("status.photo_error", "error");
   showSubtitleText(message);
   log("look drop refused", message);
   clientLog("look_drop", { outcome: "refused", ...details });
@@ -17701,7 +17285,7 @@ async function handleLookDrop(event) {
   const files = Array.from(event.dataTransfer?.files || []);
   if (!files.length) {
     reportLookDropRefusal(
-      "Drop an image file from your computer. A picture dragged from a web page carries a link, not the file itself.",
+      pageText("photo.drop_no_file"),
       { reason: "no_files", types: Array.from(event.dataTransfer?.types || []).join(",") },
     );
     return;
@@ -17709,7 +17293,7 @@ async function handleLookDrop(event) {
   const images = files.filter(isDroppableImageFile);
   if (!images.length) {
     const name = files[0]?.name ? ` (${files[0].name})` : "";
-    reportLookDropRefusal(`That is not an image${name}. Drop a JPEG, PNG or WEBP.`, {
+    reportLookDropRefusal(pageText("photo.drop_not_image", { name }), {
       reason: "not_image",
       files: files.length,
       type: files[0]?.type || "",
@@ -17721,7 +17305,7 @@ async function handleLookDrop(event) {
   // image wins and the user is told which one, rather than losing the rest in silence or having
   // the whole gesture refused for being too generous.
   if (files.length > 1) {
-    showSubtitleText(`${files.length} files dropped. Attaching the first picture: ${file.name}.`);
+    showSubtitleText(pageText("photo.drop_several", { count: files.length, name: file.name }));
   }
   clientLog("look_drop", {
     outcome: "accepted",
@@ -17778,16 +17362,16 @@ function openLookPreview() {
   lookPreviewOverlay.hidden = false;
   document.body.classList.add("lookPreviewOpen");
   lookPreviewUseButton.focus();
-  setStatus("Confirm the photo", "live");
+  setStatus("status.confirm_the_photo", "live");
 }
 
 function lookPreviewSummary(capture) {
   const dimensions = `${capture.width}×${capture.height}`;
   const kb = Math.max(1, Math.round((capture.blob?.size || 0) / 1024));
   const resized = capture.sourceWidth > capture.width || capture.sourceHeight > capture.height
-    ? ` (resized from ${capture.sourceWidth}×${capture.sourceHeight})`
+    ? pageText("photo.resized", { dimensions: `${capture.sourceWidth}×${capture.sourceHeight}` })
     : "";
-  return `${dimensions}, ${kb} KB${resized}`;
+  return pageText("photo.size", { dimensions, kb }) + resized;
 }
 
 function closeLookPreview({ restoreFocus = true } = {}) {
@@ -17814,7 +17398,7 @@ function discardLookPendingCapture() {
 // Where the status goes when a photo episode ends without a question being asked: a cancelled
 // preview, and since VOICE-AGENT-183 an attach too, which now ends the same way.
 function restoreRestingStatus() {
-  setStatus(sessionRunning ? "Listening" : "Idle", sessionRunning ? "live" : "idle");
+  setStatus(sessionRunning ? "status.listening" : "status.idle", sessionRunning ? "live" : "idle");
 }
 
 function cancelLookPreview() {
@@ -17855,7 +17439,7 @@ async function depositLookImage(blob, signal) {
     throw new Error(lookUploadErrorMessage(response.status, body));
   }
   if (!body?.image_ref) {
-    throw new Error("The photo was accepted but came back without a reference");
+    throw new Error(pageText("photo.no_reference"));
   }
   return body;
 }
@@ -17869,9 +17453,9 @@ function lookUploadErrorMessage(status, body) {
     return detail || "That image format is not accepted. JPEG, PNG and WEBP are.";
   }
   if (status === 413) {
-    return detail || "That photo is too large to send.";
+    return detail || pageText("photo.too_large");
   }
-  return detail || `The photo could not be sent (${status})`;
+  return detail || pageText("photo.not_sent_status", { status });
 }
 
 // The attached photo, as the chip under the control row. The label is short on purpose: the
@@ -17879,7 +17463,7 @@ function lookUploadErrorMessage(status, body) {
 function renderLookAttachment() {
   if (lookAttachedImage) {
     lookAttachmentThumb.src = lookAttachedImage.objectUrl;
-    lookAttachmentLabel.textContent = pageFr(lookAttachedImage.source === "camera" ? "Photo" : "Picture");
+    lookAttachmentLabel.textContent = pageText(lookAttachedImage.source === "camera" ? "photo.photo" : "photo.picture");
     lookAttachment.hidden = false;
   } else {
     lookAttachment.hidden = true;
@@ -18064,7 +17648,7 @@ async function sendLookVoiceTurn(imageRef, capture, options = {}) {
   // back when the model speaks, which is the same contract as a call the model made itself.
   toolCallsInFlight += 1;
   syncMicrophone("look photo turn started");
-  setStatus("Reading the photo", "live");
+  setStatus("status.reading_the_photo", "live");
   // VOICE-AGENT-146: the screen moves off the previous grid before the answer arrives, so a
   // picture turn never leaves the voice talking about one thing while the screen shows another.
   // VOICE-AGENT-186: and what it moves to is the photo itself, in large, with the words under it.
@@ -18112,7 +17696,7 @@ async function sendLookVoiceTurn(imageRef, capture, options = {}) {
       search_ms: searchMs,
       ...voiceSessionSnapshot(),
     }, "error");
-    setStatus("Photo answer on screen", "error");
+    setStatus("status.photo_answer_on_screen", "error");
     return { injected: false, searchMs, output };
   }
 
@@ -18364,8 +17948,8 @@ async function confirmLookCapture() {
   const generation = lookCaptureGeneration;
   lookPreviewUseButton.disabled = true;
   lookPreviewRetakeButton.disabled = true;
-  lookPreviewNote.textContent = pageFr("Attaching the photo…");
-  setStatus("Attaching the photo", "live");
+  lookPreviewNote.textContent = pageText("photo.attaching");
+  setStatus("status.attaching_the_photo", "live");
   const startedAt = performance.now();
   try {
     const deposit = await depositLookImage(capture.blob);
@@ -18420,9 +18004,9 @@ async function confirmLookCapture() {
     if (generation !== lookCaptureGeneration) {
       return;
     }
-    const message = String(error?.message || error || "The photo could not be sent");
+    const message = String(error?.message || error || pageText("photo.not_sent"));
     lookPreviewNote.textContent = message;
-    setStatus("Photo error", "error");
+    setStatus("status.photo_error", "error");
     log("look upload error", message);
     clientLog("look_capture_error", {
       source: capture.source,
@@ -18448,12 +18032,12 @@ function openLookAttachmentViewer() {
   const image = document.createElement("img");
   image.className = "lookImageOverlayImage";
   image.src = lookAttachedImage.objectUrl;
-  image.alt = "The photo attached to this conversation";
+  image.alt = pageText("photo.attached_to_conversation");
   image.decoding = "async";
   const closeButton = document.createElement("button");
   closeButton.type = "button";
   closeButton.className = "videoModalClose";
-  closeButton.setAttribute("aria-label", pageFr("Close the photo"));
+  closeButton.setAttribute("aria-label", pageText("photo.close"));
   closeButton.textContent = "✕";
   const close = () => {
     overlay.remove();
@@ -20366,13 +19950,13 @@ function refreshLiveActivity() {
     liveHoldingLineCount = 0;
   }
   if (liveAgentSpeaking()) {
-    setStatus("Responding", "live");
+    setStatus("status.responding", "live");
   } else if (busy) {
-    setStatus("Thinking", "live");
+    setStatus("status.thinking", "live");
   } else if (liveInputTranscript) {
-    setStatus("Listening", "live");
+    setStatus("status.listening", "live");
   } else {
-    setStatus("Connected", "live");
+    setStatus("status.connected", "live");
   }
   armLiveHoldingLine();
 }
@@ -20478,7 +20062,7 @@ async function handleServerEvent(event) {
       return;
     }
     personaSwitchPending = null;
-    setStatus("Connected", "live");
+    setStatus("status.connected", "live");
     seedRetainedContext("new Live session");
     const queued = pendingRealtimeTextTurns.splice(0);
     for (const [index, text] of queued.entries()) {
@@ -20499,7 +20083,7 @@ async function handleServerEvent(event) {
     handledCallIds.clear();
     pendingReconnectResume = null;
     setSessionRunning(false);
-    setStatus("Idle");
+    setStatus("status.idle");
     return;
   }
   if (event.type === "session.input_transcript.delta") {
@@ -20577,7 +20161,7 @@ async function handleServerEvent(event) {
     } else if (nested.type === "response.completed" || nested.type === "response.failed") {
       liveRoundActive = false;
       if (nested.type === "response.failed") {
-        setStatus("Task failed", "error");
+        setStatus("status.task_failed", "error");
         clientLog("live_backend_failed", {
           delegation_id: delegationId,
           response_id: nested.response?.id || null,
@@ -20640,7 +20224,7 @@ async function handleServerEvent(event) {
       });
       return;
     }
-    setStatus("Listening", "live");
+    setStatus("status.listening", "live");
   }
 
   if (event.type === "input_audio_buffer.speech_stopped") {
@@ -20653,7 +20237,7 @@ async function handleServerEvent(event) {
   if (event.type === "input_audio_buffer.committed") {
     userTurnSerial += 1;
     clearAgentAboutRequest();
-    setStatus("Thinking", "live");
+    setStatus("status.thinking", "live");
     scheduleResponseFallback();
   }
 
@@ -20734,7 +20318,7 @@ async function handleServerEvent(event) {
     clearResponseFallback();
     clearToolResponseWatchdog(); // VOICE-AGENT-094: a response started; the turn isn't wedged.
     syncMicrophone("response created");
-    setStatus("Responding", "live");
+    setStatus("status.responding", "live");
   }
 
   if (event.type === "output_audio_buffer.started") {
@@ -20763,7 +20347,7 @@ async function handleServerEvent(event) {
       activeResponseId = null;
     }
     clearResponseFallback();
-    setStatus("Connected", "live");
+    setStatus("status.connected", "live");
 
     const output = event.response?.output || [];
     const functionCallCount = output.filter((item) => item?.type === "function_call").length;
@@ -20805,7 +20389,7 @@ async function handleServerEvent(event) {
       log("response timing", "Realtime still has an active response; waiting for it to finish.");
       return;
     }
-    setStatus("Error", "error");
+    setStatus("status.error", "error");
   }
 }
 
@@ -20831,7 +20415,7 @@ async function start({ reconnecting = false, textOnly = false } = {}) {
   // VOICE-AGENT-277: the demo asks for the visitor's OpenAI key before the first session.
   if (!reconnecting && !requireOpenAIKey(() => {
     start({ reconnecting: false, textOnly }).catch((error) => {
-      setStatus("Start failed", "error");
+      setStatus("status.start_failed", "error");
       clientLog("live_start_error", { message: error.message }, "error");
       cleanupConnection();
       setSessionRunning(false);
@@ -20853,7 +20437,7 @@ async function start({ reconnecting = false, textOnly = false } = {}) {
   }
   setSessionRunning(true);
   handledCallIds.clear();
-  setStatus(reconnecting ? "Reconnecting" : textOnly ? "Connecting" : "Requesting microphone");
+  setStatus(reconnecting ? "status.reconnecting" : textOnly ? "status.connecting" : "status.requesting_microphone");
   clientLog("realtime_support", {
     ...realtimeSupportSnapshot(reconnecting ? "reconnect start" : "start"),
     structuredCardFocusRequested: structuredCardFocusRequested(),
@@ -20871,7 +20455,7 @@ async function start({ reconnecting = false, textOnly = false } = {}) {
   }
   if (!textOnly && !navigator.mediaDevices?.getUserMedia) {
     setSessionRunning(false);
-    throw new Error("Microphone is not supported in this browser. Use typed questions here, or use voice on iPhone Safari.");
+    throw new Error(pageText("errors.no_microphone"));
   }
 
   const generation = ++connectionGeneration;
@@ -21047,7 +20631,7 @@ async function start({ reconnecting = false, textOnly = false } = {}) {
     });
   }
 
-  setStatus("Creating Live call");
+  setStatus("status.creating_live_call");
   structuredCardFocusActive = false;
   spokenSubtitlesActive = false;
   userTranscriptSubtitlesActive = false;
@@ -21071,7 +20655,7 @@ async function start({ reconnecting = false, textOnly = false } = {}) {
     }
     if (detail?.error_code === "live_unavailable") {
       showSubtitleText(detail.error);
-      setStatus("Voice unavailable", "error");
+      setStatus("status.voice_unavailable", "error");
     }
     throw new Error(answerSdp);
   }
@@ -21122,10 +20706,10 @@ function stop() {
       if (dc === closingChannel) {
         cleanupConnection();
         setSessionRunning(false);
-        setStatus("Idle");
+        setStatus("status.idle");
       }
     }, 15000);
-    setStatus("Finishing conversation");
+    setStatus("status.finishing_conversation");
     return;
   } else {
     cleanupConnection();
@@ -21133,7 +20717,7 @@ function stop() {
   handledCallIds.clear();
   pendingReconnectResume = null;
   setSessionRunning(false);
-  setStatus("Idle");
+  setStatus("status.idle");
   log("stopped");
 }
 
@@ -21582,7 +21166,7 @@ function launchSplashUiLanguage() {
 }
 
 function pickLaunchSplashHook(uiLanguage) {
-  const hooks = launchSplashHooks[normalizeUiLanguage(uiLanguage)] || launchSplashHooks.en;
+  const hooks = textIn(normalizeUiLanguage(uiLanguage), "splash.hooks");
   return hooks[Math.floor(Math.random() * hooks.length)] || hooks[0];
 }
 
@@ -21839,7 +21423,7 @@ function startNewConversation() {
   setConversationActive(false);
   clearPageHistory();
   setSessionRunning(false);
-  setStatus("Idle");
+  setStatus("status.idle");
   log("new conversation");
   clientLog("conversation_reset");
   // Back to the launch state with no user query: bring the showcase back.
@@ -21873,7 +21457,7 @@ speakerToggleButton?.addEventListener("click", () => {
   remoteAudio.muted = !speakerOutputEnabled;
   speakerToggleButton.classList.toggle("isClosed", !speakerOutputEnabled);
   speakerToggleButton.setAttribute("aria-pressed", String(speakerOutputEnabled));
-  speakerToggleButton.title = pageFr(speakerOutputEnabled ? "Audio output on" : "Audio output off");
+  speakerToggleButton.title = pageText(speakerOutputEnabled ? "controls.audio_on" : "controls.audio_off");
   speakerToggleButton.setAttribute("aria-label", speakerToggleButton.title);
   clientLog("live_speaker_toggle", { enabled: speakerOutputEnabled });
 });
@@ -22079,7 +21663,7 @@ window.addEventListener("keydown", (event) => {
 // stale content.
 let shortcutToastShowTimer = null;
 let shortcutToastHideTimer = null;
-function showToast(label, icon = "") {
+function showToast(key, icon = "") {
   if (!shortcutToast) {
     return;
   }
@@ -22087,7 +21671,7 @@ function showToast(label, icon = "") {
   clearTimeout(shortcutToastHideTimer);
   shortcutToastIcon.textContent = icon;
   shortcutToastIcon.hidden = !icon;
-  shortcutToastLabel.textContent = pageFr(label);
+  shortcutToastLabel.textContent = pageText(key);
   shortcutToast.hidden = false;
   void shortcutToast.offsetWidth; // force reflow so the transition starts from hidden
   shortcutToast.classList.add("isVisible");
@@ -22156,9 +21740,9 @@ window.addEventListener("keydown", (event) => {
         event.preventDefault();
         if (wasRunning) {
           const open = microphoneToggleButton.getAttribute("aria-pressed") === "true";
-          showToast(open ? "Mic on" : "Mic off", open ? "🎙️" : "🔇");
+          showToast(open ? "toast.mic_on" : "toast.mic_off", open ? "🎙️" : "🔇");
         } else {
-          showToast("Starting voice", "🎙️");
+          showToast("toast.starting_voice", "🎙️");
         }
       }
       break;
@@ -22168,13 +21752,13 @@ window.addEventListener("keydown", (event) => {
       // opens the source menu, which is what the click does, and the toast says so.
       if (triggerControl(lookToggleButton)) {
         event.preventDefault();
-        showToast(lookMenuOpen ? "Look" : "Look closed", "👁️");
+        showToast(lookMenuOpen ? "controls.look" : "toast.look_closed", "👁️");
       }
       break;
     case "n":
       if (triggerControl(newConversationButton)) {
         event.preventDefault();
-        showToast("New conversation", "🔄");
+        showToast("controls.new_conversation", "🔄");
       }
       break;
     default:

@@ -12,6 +12,7 @@ import vm from "node:vm";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const source = readFileSync(join(root, "app", "static", "app.js"), "utf8").replace(/\r\n/g, "\n");
 const lexicons = readFileSync(join(root, "app", "lexicons.json"), "utf8");
+const uiTexts = ["en", "fr"].map((code) => `${code}: ${readFileSync(join(root, "app", "lang", `${code}.json`), "utf8")}`).join(", ");
 function region(from, to) {
   const start = source.indexOf(from);
   const end = source.indexOf(to, start);
@@ -25,7 +26,7 @@ let now = 1000, timers = [], timerId = 0, busy = false, drawn = null, logs = [],
 const Date = { now: () => now };
 const setTimeout = (run, delay) => { timers.push({ id: ++timerId, at: now + delay, run }); return timerId; };
 const clearTimeout = (id) => { timers = timers.filter((timer) => timer.id !== id); };
-const window = { setTimeout, localStorage: { getItem: (key) => stored[key] ?? null, setItem: (key, value) => { stored[key] = value; } } };
+const window = { __UI_TEXTS__: { ${uiTexts} }, setTimeout, localStorage: { getItem: (key) => stored[key] ?? null, setItem: (key, value) => { stored[key] = value; } } };
 function advance(ms) {
   const end = now + ms;
   for (;;) {
@@ -46,10 +47,12 @@ let sessionRunning = true, liveSessionReady = true, realtimeSessionSoul = "defau
 const persona = (slug, language, label = slug) => ({ slug, language, label, avatar: slug });
 let personaCatalog = [persona("default", "en"), persona("chatterbox", "en"), persona("scholar", "en"), persona("video-store", "en"),
   persona("companion-fr", "fr", "Cinema companion, in French"), persona("french-brise", "fr", "French cinema, Brise"), persona("french-sillage", "fr", "French cinema, Sillage")];
+${region("const UI_TEXTS =", "// End of the interface text lookup.")}
 ${region("function foldLanguageText(", "\nfunction normalizedIntentText(")}
 const PERSONA_STORAGE_KEY = "soul", SOUL_SLUG_PATTERN = /^[a-z0-9-]+$/;
 let sessionSoulOverride = "", browser = "en";
-const browserLanguage = () => browser, storedSoulPreference = () => stored[PERSONA_STORAGE_KEY] ?? null;
+const browserLanguage = () => browser, pageLanguage = () => browser, pageText = (key, values) => textIn(browser, key, values);
+const normalizeUiLanguage = (language) => language === "fr" ? "fr" : "en", storedSoulPreference = () => stored[PERSONA_STORAGE_KEY] ?? null;
 window.location = { search: "" };
 ${region("const FRENCH_DEFAULT_SOUL", "// VOICE-AGENT-118: Realtime voice for this page load")}
 ${region("function personaDisplayName(", "\nfunction renderPersonaPicker(")}

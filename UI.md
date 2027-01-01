@@ -29,7 +29,7 @@ The app has one persistent shell, one control row, one status row, one hidden au
 - `launchShowcaseLoading`: true while a launch showcase sample request is in flight.
 - `launchShowcaseLoadPromise`: the in-flight `/tool/samples` request shared by splash preloading and showcase rendering.
 - `currentSearchState`: stores pagination state for text2sql result pages.
-- `activeUiLanguage`: stores the detected API language for the latest user turn or rendered result page; it is `fr` for detected French input and `en` for English or unsupported languages. Before the first question it is the browser's language (2.4.0). The page around the results never uses it: its texts follow the browser through `pageText(en, fr)` and `pageFr(text)`, the latter reading `PAGE_TEXTS_FR`, keyed by the English wording of `index.html` and of the `setStatus()` calls. An English wording changed there must be changed in that table too, or it stays in English.
+- `activeUiLanguage`: stores the detected API language for the latest user turn or rendered result page; it is `fr` for detected French input and `en` for English or unsupported languages. Before the first question it is the browser's language (2.4.0). The page around the results never uses it: its texts follow the browser through `pageText(key)`, which reads `app/lang/<code>.json` (2.5.0, README § Interface languages). `setStatus()` and `showToast()` take a text key, not a sentence.
 - `loadingMore`: true while another page of text2sql rows is loading.
 - `autoPagesLoaded`: counts automatic infinite-scroll page loads before the manual Load more button is shown.
 - `pageHistory` and `pageHistoryIndex`: drive Back and Forward button enablement.
@@ -512,7 +512,7 @@ Default state: `hidden`. `runLaunchSplash()` unhides it once during initial page
 
 Content:
 
-- A `.launchSplashHook` line, picked randomly from a hardcoded English/French hook list according to `activeUiLanguage` (the browser's language on cold load).
+- A `.launchSplashHook` line, picked randomly from the `splash.hooks` list of `app/lang/<code>.json` according to `activeUiLanguage` (the browser's language on cold load).
 - A `.launchSplashName` line containing the current app title text, `You talkin' to me?`.
 
 Sequence:
@@ -550,8 +550,8 @@ Present only when the page's `meta[name="byok-required"]` is `1` (the `/voice-de
 - **States.** Empty field; checking (Save disabled, status "Checking the key with OpenAI"); refused or malformed (error status, dialog stays open, nothing stored); accepted (stored, dialog closes, the pending action runs once); accepted with missing models (warning status for 2.5 s, then closes and runs the action).
 - **Storage.** The server keeps the key in an HttpOnly cookie that the page cannot read (since 1.19.0): a session cookie, 30 days with "Remember on this device". The page only tracks whether a key is there (`openAIKeyPresent`, seeded by `meta[name="openai-key-present"]`), and remembers in `localStorage` whether the box was ticked, never the key. A key left in browser storage by 1.18.x is handed to the server once and erased (`migrateStoredOpenAIKey()`). "Forget my key" appears only when a key is there.
 - **Menu.** The drawer's index gets an *OpenAI key* entry (built in `setupOpenAIKeyDialog()`), which opens the dialog with no pending action, then *Google key* and *Anthropic key* entries (2026-12-15).
-- **Google and Anthropic keys** (2026-12-15). The same dialog, with `keyDialogProvider` set to `google` or `anthropic` (`openProviderKeyDialog()`): texts from `providerKeyTexts()`, placeholder and "Get a key" link swapped to the provider's, submit to `POST google-key` / `anthropic-key` (`submitProviderKey()`), Forget to its `/forget`. Optional keys: no pending action, nothing blocked without them. Accepted: the dialog closes and Settings is redrawn. The fetch wrapper opens it on a 401 `provider_key_required`, on the first missing Google or Anthropic key, with a status sentence naming every missing provider (and "Embeddings need an OpenAI or a Google key" when the API says so). Presence is seeded by `meta[name="google-key-present"]` / `anthropic-key-present`; the "Remember" box state by `voiceAgent.<provider>KeyRemembered` in `localStorage`, never the key.
-- **Language.** French when the UI language or the browser language is French, else English (`openAIKeyTexts()`).
+- **Google and Anthropic keys** (2026-12-15). The same dialog, with `keyDialogProvider` set to `google` or `anthropic` (`openProviderKeyDialog()`): texts from `providerKeyText()` (`provider_key` in `app/lang`), placeholder and "Get a key" link swapped to the provider's, submit to `POST google-key` / `anthropic-key` (`submitProviderKey()`), Forget to its `/forget`. Optional keys: no pending action, nothing blocked without them. Accepted: the dialog closes and Settings is redrawn. The fetch wrapper opens it on a 401 `provider_key_required`, on the first missing Google or Anthropic key, with a status sentence naming every missing provider (and "Embeddings need an OpenAI or a Google key" when the API says so). Presence is seeded by `meta[name="google-key-present"]` / `anthropic-key-present`; the "Remember" box state by `voiceAgent.<provider>KeyRemembered` in `localStorage`, never the key.
+- **Language.** The page's, that of the browser (`openai_key` in `app/lang`).
 
 ## Launch Showcase
 

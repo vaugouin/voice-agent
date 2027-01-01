@@ -18,6 +18,10 @@
          by the / route from lexicons.json, so app.js (voice) and main.py (text) read one source.
          Classic inline script: runs before the deferred app.js module, so LEXICONS is ready. -->
     <script>window.__LEXICONS__ = __LEXICONS_JSON__;</script>
+    <!-- Interface texts, every language of app/lang/. The markup below points at them with
+         data-text="<key>" and data-text-attrs="<attribute>:<key> ..."; its own English only shows
+         until app.js has run, and tools/check-ui-texts.mjs keeps it equal to en.json. -->
+    <script>window.__UI_TEXTS__ = __UI_TEXTS_JSON__;</script>
   </head>
   <body>
     <main>
@@ -27,7 +31,7 @@
         </div>
 
         <div class="controls">
-          <button id="appMenuButton" class="iconButton" type="button" aria-label="Open menu" title="Open menu" aria-expanded="false" aria-controls="appMenuDrawer">
+          <button id="appMenuButton" data-text-attrs="aria-label:controls.open_menu title:controls.open_menu" class="iconButton" type="button" aria-label="Open menu" title="Open menu" aria-expanded="false" aria-controls="appMenuDrawer">
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d="M4 7h16" />
               <path d="M4 12h16" />
@@ -35,7 +39,7 @@
             </svg>
           </button>
           <div class="speakerButtonSlot">
-            <button id="speakerToggleButton" class="iconButton speakerToggleButton" type="button" aria-label="Audio output on" title="Audio output on" aria-pressed="true">
+            <button id="speakerToggleButton" data-text-attrs="aria-label:controls.audio_on title:controls.audio_on" class="iconButton speakerToggleButton" type="button" aria-label="Audio output on" title="Audio output on" aria-pressed="true">
               <span class="speakerStateIcon" aria-hidden="true">
                 <span class="speakerStateMouth">👄</span>
                 <span class="speakerStateCross">❌</span>
@@ -57,7 +61,7 @@
                  whose items are built in app.js from LOOK_MENU_ITEMS so a third source costs a
                  line rather than a rewrite. The id, the name Look and the log event keep their
                  spelling deliberately: only the behavior changed. -->
-            <button id="lookToggleButton" class="iconButton lookToggleButton" type="button" aria-label="Look" title="Look" aria-haspopup="true" aria-expanded="false" aria-controls="lookMenu">
+            <button id="lookToggleButton" data-text-attrs="aria-label:controls.look title:controls.look" class="iconButton lookToggleButton" type="button" aria-label="Look" title="Look" aria-haspopup="true" aria-expanded="false" aria-controls="lookMenu">
               <span class="lookStateIcon" aria-hidden="true">
                 <span class="lookStateEye">&#x1F441;&#xFE0F;</span>
               </span>
@@ -67,24 +71,24 @@
             <input id="lookCameraInput" class="srOnly lookFileInput" type="file" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
             <input id="lookLibraryInput" class="srOnly lookFileInput" type="file" accept="image/*" tabindex="-1" aria-hidden="true">
           </div>
-          <button id="historyBackButton" class="iconButton" type="button" aria-label="Back" title="Back" disabled>
+          <button id="historyBackButton" data-text-attrs="aria-label:controls.back title:controls.back" class="iconButton" type="button" aria-label="Back" title="Back" disabled>
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d="M19 12H5" />
               <path d="M12 19l-7-7 7-7" />
             </svg>
             <kbd class="keyHint" aria-hidden="true">&#x232B;</kbd>
           </button>
-          <button id="historyForwardButton" class="iconButton" type="button" aria-label="Forward" title="Forward" disabled>
+          <button id="historyForwardButton" data-text-attrs="aria-label:controls.forward title:controls.forward" class="iconButton" type="button" aria-label="Forward" title="Forward" disabled>
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d="M5 12h14" />
               <path d="M12 5l7 7-7 7" />
             </svg>
             <kbd class="keyHint keyHintWide" aria-hidden="true">&#x21E7;&#x232B;</kbd>
           </button>
-          <label class="srOnly" for="questionInput">Question</label>
+          <label class="srOnly" for="questionInput" data-text="controls.question">Question</label>
           <div class="questionComposer">
-            <textarea id="questionInput" class="questionInput" rows="1" placeholder="Type a question"></textarea>
-            <button id="submitQuestionButton" class="submitQuestionButton" type="button" aria-label="Submit question" title="Submit question" hidden>
+            <textarea id="questionInput" data-text-attrs="placeholder:controls.type_question" class="questionInput" rows="1" placeholder="Type a question"></textarea>
+            <button id="submitQuestionButton" data-text-attrs="aria-label:controls.submit title:controls.submit" class="submitQuestionButton" type="button" aria-label="Submit question" title="Submit question" hidden>
               <svg aria-hidden="true" viewBox="0 0 24 24">
                 <path d="M12 19V5" />
                 <path d="M5 12l7-7 7 7" />
@@ -92,7 +96,7 @@
               <kbd class="keyHint" aria-hidden="true">&#x23CE;</kbd>
             </button>
           </div>
-          <button id="newConversationButton" class="iconButton" type="button" aria-label="New conversation" title="New conversation" hidden>
+          <button id="newConversationButton" data-text-attrs="aria-label:controls.new_conversation title:controls.new_conversation" class="iconButton" type="button" aria-label="New conversation" title="New conversation" hidden>
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d="M12 3H7a4 4 0 0 0-4 4v10a4 4 0 0 0 4 4h10a4 4 0 0 0 4-4v-5" />
               <path d="M15.5 4.5a2.1 2.1 0 0 1 3 3L11 15l-4 1 1-4 7.5-7.5z" />
@@ -105,16 +109,16 @@
              thumbnail is what the whole conversation is about until it is removed, and the
              reference behind it is what later turns reuse instead of re-sending the bytes. -->
         <div id="lookAttachment" class="lookAttachment" hidden>
-          <button id="lookAttachmentThumbButton" class="lookAttachmentThumbButton" type="button" aria-label="View the attached photo" title="View the attached photo">
-            <img id="lookAttachmentThumb" class="lookAttachmentThumb" alt="Attached photo" decoding="async" />
+          <button id="lookAttachmentThumbButton" data-text-attrs="aria-label:photo.view_attached title:photo.view_attached" class="lookAttachmentThumbButton" type="button" aria-label="View the attached photo" title="View the attached photo">
+            <img id="lookAttachmentThumb" data-text-attrs="alt:photo.attached" class="lookAttachmentThumb" alt="Attached photo" decoding="async" />
           </button>
           <span id="lookAttachmentLabel" class="lookAttachmentLabel"></span>
-          <button id="lookAttachmentRemoveButton" class="lookAttachmentRemoveButton" type="button" aria-label="Remove the attached photo" title="Remove the attached photo">&#x2715;</button>
+          <button id="lookAttachmentRemoveButton" data-text-attrs="aria-label:photo.remove_attached title:photo.remove_attached" class="lookAttachmentRemoveButton" type="button" aria-label="Remove the attached photo" title="Remove the attached photo">&#x2715;</button>
         </div>
 
         <div class="status">
           <span id="statusDot" class="dot"></span>
-          <span id="statusText">Idle</span>
+          <span id="statusText" data-text="status.idle">Idle</span>
         </div>
 
         <div id="userSubtitleOverlay" class="userSubtitleOverlay" aria-live="polite" hidden></div>
@@ -129,7 +133,7 @@
         <section id="resultsPanel" class="resultsPanel" aria-live="polite" hidden>
           <div id="resultsContent"></div>
           <div id="resultsLoader" class="muted" hidden></div>
-          <button id="loadMoreButton" class="loadMoreButton" type="button" hidden>Load more</button>
+          <button id="loadMoreButton" class="loadMoreButton" type="button" hidden data-text="controls.load_more">Load more</button>
           <div id="resultsEnd" class="muted" hidden></div>
         </section>
 
@@ -175,7 +179,7 @@
     <div id="lookDropOverlay" class="lookDropOverlay" aria-hidden="true" hidden>
       <div class="lookDropFrame">
         <span class="lookDropIcon" aria-hidden="true">&#x1F5BC;&#xFE0F;</span>
-        <p class="lookDropText">Drop a picture to attach it</p>
+        <p class="lookDropText" data-text="photo.drop_here">Drop a picture to attach it</p>
       </div>
     </div>
     <!-- VOICE-AGENT-158: the confirmation step. VOICE-AGENT-183: "Attach this photo" deposits
@@ -186,27 +190,27 @@
          child of the panel with it. -->
     <div id="lookPreviewOverlay" class="lookPreviewOverlay" role="dialog" aria-modal="true" aria-labelledby="lookPreviewTitle" hidden>
       <div class="lookPreviewFrame">
-        <h2 id="lookPreviewTitle" class="srOnly">Confirm the photo</h2>
-        <img id="lookPreviewImage" class="lookPreviewImage" alt="Photo about to be sent" decoding="async" />
+        <h2 id="lookPreviewTitle" class="srOnly" data-text="status.confirm_the_photo">Confirm the photo</h2>
+        <img id="lookPreviewImage" data-text-attrs="alt:photo.about_to_send" class="lookPreviewImage" alt="Photo about to be sent" decoding="async" />
         <p id="lookPreviewNote" class="lookPreviewNote" aria-live="polite"></p>
         <div class="lookPreviewActions">
-          <button id="lookPreviewUseButton" class="lookPreviewUse" type="button">Attach this photo</button>
-          <button id="lookPreviewRetakeButton" class="lookPreviewRetake" type="button">Retake</button>
-          <button id="lookPreviewCancelButton" class="lookPreviewCancel" type="button">Cancel</button>
+          <button id="lookPreviewUseButton" class="lookPreviewUse" type="button" data-text="photo.attach">Attach this photo</button>
+          <button id="lookPreviewRetakeButton" class="lookPreviewRetake" type="button" data-text="photo.retake">Retake</button>
+          <button id="lookPreviewCancelButton" class="lookPreviewCancel" type="button" data-text="photo.cancel">Cancel</button>
         </div>
       </div>
     </div>
     <div id="appMenuBackdrop" class="appMenuBackdrop" hidden></div>
     <aside id="appMenuDrawer" class="appMenuDrawer" aria-labelledby="appMenuTitle" aria-modal="true" role="dialog" tabindex="-1" hidden>
       <div class="appMenuHeader">
-        <button id="appMenuBackButton" class="iconButton appMenuBackButton" type="button" aria-label="Back to menu" title="Back to menu" hidden>
+        <button id="appMenuBackButton" data-text-attrs="aria-label:menu.back title:menu.back" class="iconButton appMenuBackButton" type="button" aria-label="Back to menu" title="Back to menu" hidden>
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M19 12H5" />
             <path d="M12 19l-7-7 7-7" />
           </svg>
         </button>
-        <h2 id="appMenuTitle">Menu</h2>
-        <button id="appMenuCloseButton" class="iconButton appMenuCloseButton" type="button" aria-label="Close menu" title="Close menu">
+        <h2 id="appMenuTitle" data-text="menu.title">Menu</h2>
+        <button id="appMenuCloseButton" data-text-attrs="aria-label:menu.close title:menu.close" class="iconButton appMenuCloseButton" type="button" aria-label="Close menu" title="Close menu">
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M6 6l12 12" />
             <path d="M18 6L6 18" />
@@ -214,11 +218,11 @@
         </button>
       </div>
 
-      <nav id="appMenuIndexScreen" class="appMenuScreen appMenuIndex" aria-label="Menu sections" data-app-menu-screen="index">
+      <nav id="appMenuIndexScreen" data-text-attrs="aria-label:menu.sections" class="appMenuScreen appMenuIndex" aria-label="Menu sections" data-app-menu-screen="index">
         <button id="stopButton" class="appMenuNavItem" type="button" hidden>
           <span>
-            <strong>End session</strong>
-            <span>Disconnect Live and keep the results.</span>
+            <strong data-text="menu.end_session">End session</strong>
+            <span data-text="menu.end_session_hint">Disconnect Live and keep the results.</span>
           </span>
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M12 2v10" />
@@ -227,8 +231,8 @@
         </button>
         <button id="appMenuSettingsButton" class="appMenuNavItem" type="button" aria-controls="appMenuSettingsScreen">
           <span>
-            <strong>Settings</strong>
-            <span>Persona and speed.</span>
+            <strong data-text="menu.settings">Settings</strong>
+            <span data-text="menu.settings_hint">Persona and speed.</span>
           </span>
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M9 5l7 7-7 7" />
@@ -236,8 +240,8 @@
         </button>
         <button id="appMenuAboutButton" class="appMenuNavItem" type="button" aria-controls="appMenuAboutScreen">
           <span>
-            <strong>About</strong>
-            <span>Credits and data attribution.</span>
+            <strong data-text="menu.about">About</strong>
+            <span data-text="menu.about_hint">Credits and data attribution.</span>
           </span>
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M9 5l7 7-7 7" />
@@ -245,8 +249,8 @@
         </button>
         <button id="appMenuWelcomeButton" class="appMenuNavItem" type="button">
           <span>
-            <strong>Welcome tour</strong>
-            <span>What the app does, and a first question.</span>
+            <strong data-text="menu.welcome">Welcome tour</strong>
+            <span data-text="menu.welcome_hint">What the app does, and a first question.</span>
           </span>
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M9 5l7 7-7 7" />
@@ -255,23 +259,23 @@
       </nav>
 
       <section id="appMenuSettingsScreen" class="appMenuScreen appMenuSection" aria-labelledby="settingsTitle" data-app-menu-screen="settings" hidden>
-        <h3 id="settingsTitle">Settings</h3>
+        <h3 id="settingsTitle" data-text="menu.settings">Settings</h3>
         <!-- VOICE-AGENT-215: persona picker, filled from /souls by app.js. The choice is saved on
              this device and wins over ?soul= and AGENT_SOUL. -->
         <div class="menuPersona" id="personaSetting" hidden>
           <span>
-            <strong>Persona</strong>
-            <span id="personaPickerHint">Who answers you. Saved on this device.</span>
+            <strong data-text="settings.persona">Persona</strong>
+            <span id="personaPickerHint" data-text="settings.persona_hint">Who answers you. Saved on this device.</span>
           </span>
-          <div id="personaPicker" class="personaPicker" role="radiogroup" aria-label="Persona"></div>
+          <div id="personaPicker" data-text-attrs="aria-label:settings.persona" class="personaPicker" role="radiogroup" aria-label="Persona"></div>
         </div>
         <!-- Cost (2026-12-23): what a question costs, from OpenAI's prices of that day and the
              tokens measured on the 2.0.9 build (four typed questions, card pointing off). Static
              text: re-measure and re-date it when a model, a price or the default settings move. -->
         <div class="menuSpeed" id="costSetting">
           <span>
-            <strong>What a question costs</strong>
-            <span>Estimates for the models and speeds chosen below, at the providers' list prices, once their prompt caches are warm: the first question of a session costs more. Each step is billed to the key of its provider (in the demo, yours) and averaged over all questions, since some steps do not always run.</span>
+            <strong data-text="costs.title">What a question costs</strong>
+            <span data-text="costs.hint">Estimates for the models and speeds chosen below, at the providers' list prices, once their prompt caches are warm: the first question of a session costs more. Each step is billed to the key of its provider (in the demo, yours) and averaged over all questions, since some steps do not always run.</span>
           </span>
           <!-- Filled by renderCostSetting() in app.js from /tool/models. -->
           <ul class="settingsCostList" id="costList"></ul>
@@ -280,8 +284,8 @@
              setupTaskSpeedSettings() in app.js and kept in the t2s_task_speed cookie. -->
         <div class="menuSpeed" id="taskSpeedSetting">
           <span>
-            <strong>Speed per task</strong>
-            <span>OpenAI service tier of each search step. Fast costs twice the price; Ultrafast three times until February 28, 2027, then six times (GPT-6.2 Astra and GPT-6.2 Sol only, Fast elsewhere). Saved on this device.</span>
+            <strong data-text="settings.speed">Speed per task</strong>
+            <span data-text="settings.speed_hint">OpenAI service tier of each search step. Fast costs twice the price; Ultrafast three times until February 28, 2027, then six times (GPT-6.2 Astra and GPT-6.2 Sol only, Fast elsewhere). Saved on this device.</span>
           </span>
           <div id="taskSpeedPicker" class="taskSpeedPicker"></div>
         </div>
@@ -291,8 +295,8 @@
              t2s_task_model cookie. The texts are rewritten by app.js in the page's language. -->
         <div class="menuSpeed" id="taskModelSetting">
           <span>
-            <strong id="taskModelTitle">Model per task</strong>
-            <span id="taskModelHint">Model of each search step, among the providers whose key is present. Saved on this device.</span>
+            <strong id="taskModelTitle" data-text="models.title">Model per task</strong>
+            <span id="taskModelHint" data-text="models.hint">Model of each search step, among the providers whose key is present, with its estimated cost per question (per photo for picture recognition) at the speed chosen above. The voice stays on OpenAI. Saved on this device.</span>
           </span>
           <div id="taskModelPicker" class="taskSpeedPicker"></div>
         </div>
@@ -301,19 +305,19 @@
              choice in localStorage and sends it as ?structured_card_focus= to /session. -->
         <div class="menuSpeed" id="cardFocusSetting">
           <span>
-            <strong>Exact card pointing</strong>
-            <span>On: the agent marks each card it talks about, one by one. Each mark is an extra step of the agent's model (about 14,000 tokens, mostly cached: about half a cent) and adds a second or two before the answer. Off: the card lights up when its title is heard in the answer, at no cost. Takes effect on the next conversation. Saved on this device.</span>
+            <strong data-text="settings.pointing">Exact card pointing</strong>
+            <span data-text="settings.pointing_hint">On: the agent marks each card it talks about, one by one. Each mark is an extra step of the agent's model (about 14,000 tokens, mostly cached: about half a cent) and adds a second or two before the answer. Off: the card lights up when its title is heard in the answer, at no cost. Takes effect on the next conversation. Saved on this device.</span>
           </span>
-          <label class="cardFocusToggle" style="display: flex; align-items: center; gap: 8px; color: var(--text-primary); font-size: 0.92rem;"><input id="cardFocusToggle" type="checkbox" /> Point at each card</label>
+          <label class="cardFocusToggle" style="display: flex; align-items: center; gap: 8px; color: var(--text-primary); font-size: 0.92rem;"><input id="cardFocusToggle" type="checkbox" /> <span data-text="settings.pointing_toggle">Point at each card</span></label>
         </div>
         <!-- Tips for a newcomer: on by default, off here or after two refusals in a row
              (setupTipsSetting() and noteTipClosed() in app.js). -->
         <div class="menuSpeed" id="tipsSetting">
           <span>
-            <strong>Tips</strong>
-            <span>After an answer, now and then, one thing the app can do that you have not tried yet: two per conversation at most, each one once. They stop by themselves after two refusals in a row. Saved on this device.</span>
+            <strong data-text="settings.tips">Tips</strong>
+            <span data-text="settings.tips_hint">After an answer, now and then, one thing the app can do that you have not tried yet: two per conversation at most, each one once. They stop by themselves after two refusals in a row. Saved on this device.</span>
           </span>
-          <label class="cardFocusToggle" style="display: flex; align-items: center; gap: 8px; color: var(--text-primary); font-size: 0.92rem;"><input id="tipsToggle" type="checkbox" /> Show tips</label>
+          <label class="cardFocusToggle" style="display: flex; align-items: center; gap: 8px; color: var(--text-primary); font-size: 0.92rem;"><input id="tipsToggle" type="checkbox" /> <span data-text="settings.tips_toggle">Show tips</span></label>
         </div>
         <!-- The API instance (colour) and version that answer this app, read-only: the server
              decides (runtime/text2sql-url), there is nothing to choose. Filled by
@@ -333,34 +337,34 @@
 
       <section id="appMenuAboutScreen" class="appMenuScreen appMenuSection" aria-labelledby="aboutTitle" data-app-menu-screen="about" hidden>
         <p class="aboutAppName" id="aboutTitle">You talkin' to me?</p>
-        <p>Design by <a class="aboutLink" href="https://x.com/AFistfulOfReels" target="_blank" rel="noopener noreferrer">A Fistful of Reels</a></p>
-        <p>Follow on <a class="aboutLink" href="https://x.com/AFistfulOfReels" target="_blank" rel="noopener noreferrer">X</a> , <a class="aboutLink" href="https://www.youtube.com/@AFistfulOfReels" target="_blank" rel="noopener noreferrer">YouTube</a> and <a class="aboutLink" href="https://www.tiktok.com/@afistfulofreels" target="_blank" rel="noopener noreferrer">TikTok</a></p>
-        <p>Built with AI agents</p>
-        <p>Voice and chat via <a class="aboutLink" href="https://developers.openai.com/api/docs/guides/live-conversations" target="_blank" rel="noopener noreferrer">OpenAI GPT Live</a></p>
+        <p><span data-text="about.design_by">Design by</span> <a class="aboutLink" href="https://x.com/AFistfulOfReels" target="_blank" rel="noopener noreferrer">A Fistful of Reels</a></p>
+        <p><span data-text="about.follow_on">Follow on</span> <a class="aboutLink" href="https://x.com/AFistfulOfReels" target="_blank" rel="noopener noreferrer">X</a> , <a class="aboutLink" href="https://www.youtube.com/@AFistfulOfReels" target="_blank" rel="noopener noreferrer">YouTube</a> <span data-text="about.and">and</span> <a class="aboutLink" href="https://www.tiktok.com/@afistfulofreels" target="_blank" rel="noopener noreferrer">TikTok</a></p>
+        <p data-text="about.built_with">Built with AI agents</p>
+        <p><span data-text="about.voice_via">Voice and chat via</span> <a class="aboutLink" href="https://developers.openai.com/api/docs/guides/live-conversations" target="_blank" rel="noopener noreferrer">OpenAI GPT Live</a></p>
         <!-- Names the provider, not the models, on purpose. A spoken or typed question goes through
              several upstream LLM tasks in fastapi-text2sql (entity extraction, text-to-SQL, answer
              entity, entity identification, single value), and on 2026-10-01 they ran on two different
              models, gpt-4o and gpt-6-luna, with a GPT-6 campaign under way to move more of them. A
              model name here would be wrong for some tasks today and stale after the next switch.
              Inventory: Nestor projets/t2s-backlog/topics/llm-tasks.md. -->
-        <p>Questions turned into database searches via <a class="aboutLink" href="https://platform.openai.com/docs/models" target="_blank" rel="noopener noreferrer">OpenAI models</a></p>
+        <p><span data-text="about.questions_via">Questions turned into database searches via</span> <a class="aboutLink" href="https://platform.openai.com/docs/models" target="_blank" rel="noopener noreferrer" data-text="about.openai_models">OpenAI models</a></p>
         <!-- The one credit here that names a MODEL rather than an API, and it is therefore the one
              that can go stale without anything breaking. The photo is read upstream, by
              fastapi-text2sql, whose `llm_model_vision` defaults to `gpt-6.2-sol` since 2026-11-23
              (`gpt-6-astra` before) and also accepts the other GPT-6 and GPT-5.x models. If that default moves, this line becomes false and
              nothing will fail: check it against `strvisionmodeldefault` in the API's
              `text2sql.py` when the vision model changes. -->
-        <p>Picture recognition via <a class="aboutLink" href="https://platform.openai.com/docs/guides/images-vision" target="_blank" rel="noopener noreferrer">OpenAI GPT-6.2 Sol</a></p>
-        <p class="aboutSubhead">Data and pictures from</p>
-        <ul class="logoRow logoRow--sources" aria-label="Data sources">
+        <p><span data-text="about.picture_via">Picture recognition via</span> <a class="aboutLink" href="https://platform.openai.com/docs/guides/images-vision" target="_blank" rel="noopener noreferrer">OpenAI GPT-6.2 Sol</a></p>
+        <p class="aboutSubhead" data-text="about.data_from">Data and pictures from</p>
+        <ul class="logoRow logoRow--sources" data-text-attrs="aria-label:about.data_sources" aria-label="Data sources">
           <li><a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer"><img class="tmdbLogo" src="./static/icons/tmdb-logo.svg" alt="The Movie Database (TMDB)" title="The Movie Database (TMDB)" /></a></li>
           <li><a href="https://www.imdb.com" target="_blank" rel="noopener noreferrer"><img src="./static/icons/tech/imdb.svg" alt="IMDb" title="IMDb" /></a></li>
           <li><a href="https://www.wikipedia.org" target="_blank" rel="noopener noreferrer"><img src="./static/icons/tech/wikipedia.svg" alt="Wikipedia" title="Wikipedia" /></a></li>
           <li><a href="https://www.wikidata.org" target="_blank" rel="noopener noreferrer"><img src="./static/icons/tech/wikidata.svg" alt="Wikidata" title="Wikidata" /></a></li>
           <li><a href="https://www.youtube.com" target="_blank" rel="noopener noreferrer"><img src="./static/icons/tech/youtube.svg" alt="YouTube" title="YouTube" /></a></li>
         </ul>
-        <p class="aboutSubhead">Powered by</p>
-        <ul class="logoRow logoRow--tech" aria-label="Technologies used">
+        <p class="aboutSubhead" data-text="about.powered_by">Powered by</p>
+        <ul class="logoRow logoRow--tech" data-text-attrs="aria-label:about.technologies" aria-label="Technologies used">
           <li><a href="https://www.python.org" target="_blank" rel="noopener noreferrer"><img src="./static/icons/tech/python.svg" alt="Python" title="Python" /></a></li>
           <li><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript" target="_blank" rel="noopener noreferrer"><img src="./static/icons/tech/javascript.svg" alt="JavaScript" title="JavaScript" /></a></li>
           <li><a href="https://developer.mozilla.org/en-US/docs/Web/HTML" target="_blank" rel="noopener noreferrer"><img src="./static/icons/tech/html5.svg" alt="HTML5" title="HTML5" /></a></li>
@@ -389,9 +393,9 @@
           <li><a href="https://en.wikipedia.org/wiki/SQL" target="_blank" rel="noopener noreferrer"><img src="./static/icons/tech/sql.svg" alt="SQL" title="SQL" /></a></li>
         </ul>
         <div class="aboutLegal">
-          <p>This product uses the TMDb API but is not endorsed or certified by TMDb.</p>
+          <p data-text="about.legal_tmdb">This product uses the TMDb API but is not endorsed or certified by TMDb.</p>
           <p>Information courtesy of IMDb (imdb.com).</p>
-          <p>Some text is from Wikipedia, available under the Creative Commons Attribution-ShareAlike License; data from Wikidata is released under CC0.</p>
+          <p data-text="about.legal_wikipedia">Some text is from Wikipedia, available under the Creative Commons Attribution-ShareAlike License; data from Wikidata is released under CC0.</p>
         </div>
         <p class="aboutCopyright">© 2026 - A Fistful of Reels</p>
         <p class="aboutVersion">Version __APP_VERSION__</p>
@@ -400,9 +404,9 @@
     </aside>
 
     <!-- VOICE-AGENT-277: the visitor's OpenAI key, bring-your-own-key demo only. Texts are
-         written by app.js in the page language (openAIKeyTexts()); this markup is the frame.
+         written by app.js in the page language (app/lang, openai_key); this markup is the frame.
          Since 2026-12-15 the same dialog also takes the optional Google and Anthropic keys
-         (providerKeyTexts()); app.js swaps the texts, the placeholder and the key page link.
+         (app/lang, provider_key); app.js swaps the texts, the placeholder and the key page link.
          One tab per provider above the form (2026-12-15), each with its mark (Simple Icons paths,
          CC0-1.0, drawn in the text colour); the tab picks which key the form takes. The style is
          here rather than in styles.css so that the dialog stays one block. -->
