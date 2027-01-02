@@ -527,7 +527,9 @@ With a language picked in Settings, the API is asked for its data in that langua
 
 To add a language: copy `en.json` to `<code>.json` (`es.json`), translate the values, keep the `{placeholders}` and the leading spaces, run `node tools/check-ui-texts.mjs`, restart the app. A key missing from a file shows its English.
 
-What a file does not translate: the sentences of the results, the usual crew jobs (`JOBS_FR`) and column names (`T2S_COLUMNS_FR`), the example questions of the home screen, the data and the personas exist in French and English only; in any other language they are in English.
+The files also hold the lists of the data's codes: crew jobs (`jobs`), departments, columns (`columns`), kinds of place, title, song and source work, and the names of the views (`views`). A job or a column found in no file is shown as the data gives it: to translate one more, add it to every file, under its English name in lower case with `_` for everything else (`director_of_photography`).
+
+What a file does not translate: the sentences of the results (summaries, the names of the quantities in `T2S_METRIC_LABELS`, view changes), whose grammar is in the code, the example questions of the home screen, the data and the personas exist in French and English only; in any other language they are in English.
 
 ## Launch Splash And Showcase
 

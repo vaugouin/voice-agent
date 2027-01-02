@@ -80,8 +80,10 @@ function extractRegion(startMarker, endMarker) {
 // chain model and its sentence, the cover flow (fixtures cf-*) its chips, slots and fallback, and
 // the detail calls that leave a search on screen (2026-11-14).
 const lexicons = readFileSync(join(root, "app", "lexicons.json"), "utf8");
+// The labels come from app/lang, as in the page (window.__UI_TEXTS__).
+const uiTexts = ["en", "fr"].map((code) => `${code}: ${readFileSync(join(root, "app", "lang", `${code}.json`), "utf8")}`).join(",\n");
 const code = [
-  ...["normalizeUiLanguage", "uiText", "prettyLabel", "formatDate", "formatMoney", "formatMinutes",
+  ...["normalizeUiLanguage", "findText", "textIn", "pageText", "knownText", "resultText", "prettyLabel", "formatDate", "formatMoney", "formatMinutes",
     "formatMetric", "text2SqlResultColumns", "pickBarMetric", "foldedWords", "isSourceWorkRecord",
     "detailRequestFromRecord", "text2SqlLabelForRow"].map(extractFunction),
   extractRegion("// VOICE-AGENT-246 / -247 / -248 (FASTAPI-TEXT2SQL-354)", "// One result row as a poster card"),
@@ -114,7 +116,7 @@ const code = [
 ].join("\n\n");
 const sandbox = { Intl, console };
 vm.createContext(sandbox);
-vm.runInContext(`let activeUiLanguage = "en";\nconst LEXICONS = ${lexicons};\n${code}`, sandbox);
+vm.runInContext(`let activeUiLanguage = "en";\nconst LEXICONS = ${lexicons};\nconst UI_TEXTS = { ${uiTexts} };\nconst pageLanguage = () => activeUiLanguage;\n${code}`, sandbox);
 const api = sandbox.api;
 
 let failures = 0;
