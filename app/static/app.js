@@ -12422,6 +12422,18 @@ async function renderSingleRecordResult(parent, record) {
     const output = await callEntityDetail(request.toolName, request);
     const detail = { ...record, ...(output.detail || {}) };
     const stateOutput = { ...output, detail };
+    // The page was replaced while this answer was on its way: by another card, or by the model asking
+    // for the same record. Writing it down as the page on screen made the model's own answer look
+    // already drawn, and "Loading details" stayed up for good (2027-01-02). A page set aside behind a
+    // pending question is still filled: it may come back.
+    if (!container.isConnected && !pageBehindPendingTurn?.nodes.includes(container)) {
+      return {
+        toolName: request.toolName,
+        output: stateOutput,
+        args: { ...request, ui_language: output.ui_language || activeUiLanguage },
+        superseded: true,
+      };
+    }
     setCurrentDetailState(stateOutput, { ...request, ui_language: output.ui_language || activeUiLanguage }, container, detail);
     retainDetailToolContext(request.toolName, currentDetailState.args, stateOutput);
     renderSingleDetail(container, detail);
@@ -12528,6 +12540,9 @@ async function showRecordDetail(record, { skipHistory = false, ui_language = "" 
   autoPagesLoaded = 0;
 
   const renderedDetail = await renderSingleRecordResult(resultsContent, record);
+  if (renderedDetail?.superseded) {
+    return;
+  }
   const renderedOutput = renderedDetail?.output || {};
   const renderedArgs = renderedDetail?.args || detailRequestFromRecord(record) || {};
   markRenderedPageView(renderedDetail
@@ -12880,6 +12895,9 @@ async function renderText2SqlResult(output, args, { append = false, skipHistory 
       const record = rows[0]?.data || rows[0];
       if (record && typeof record === "object") {
         const renderedDetail = await renderSingleRecordResult(resultsContent, record);
+        if (renderedDetail?.superseded) {
+          return { singleRecord: renderedDetail };
+        }
         const renderedOutput = renderedDetail?.output || {};
         const renderedArgs = renderedDetail?.args || detailRequestFromRecord(record) || {};
         refreshPaginationControls();
