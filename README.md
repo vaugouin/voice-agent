@@ -506,26 +506,27 @@ The startup banner prints the resolved default and its source: `[voice-agent] su
 
 The burger button in the control row opens a right-side drawer. It is keyboard accessible, traps focus while open, closes from the close button, backdrop, or `Escape`, and restores focus to the burger button or the element that opened it.
 
-The control row, the status line, the app menu, Settings, About and the key dialogs have one language, chosen as described in *Interface languages*. The results follow the language of each question, and start in the page's. Settings holds the **Language** choice (2.6.0), the **Persona** picker and, since 2026-11-15, the **Speed per task**: for each of the five API tasks (entity extraction, text-to-SQL, entity identification, answer-entity classifier, picture recognition) a Normal / Fast / Ultrafast radio group. The choice is kept in the `t2s_task_speed` cookie (`entity_extraction:fast,complex:ultrafast`, scoped to the app's path); the server reads it on every request and adds the API's `llm_fast_*` / `llm_ultrafast_*` fields (FASTAPI-TEXT2SQL-347, -410). Normal sends nothing. Ultrafast exists only for GPT-6.2 Astra and GPT-6.2 Sol; the API uses Fast on the other models. In the bring-your-own-key demo the visitor's key pays for it. The subtitle toggles, the UI language and the voice slots were removed because they did not work properly. Subtitles still follow `ENABLE_SPOKEN_SUBTITLES` and `ENABLE_USER_TRANSCRIPT_SUBTITLES`, and the URL overrides `spokenSubtitles=0/1` and `userTranscriptSubtitles=0/1` still reach `/session`.
+The whole screen, menus and results, has one language, chosen as described in *Interface languages*. Settings holds the **Language** choice (2.6.0), the **Persona** picker and, since 2026-11-15, the **Speed per task**: for each of the five API tasks (entity extraction, text-to-SQL, entity identification, answer-entity classifier, picture recognition) a Normal / Fast / Ultrafast radio group. The choice is kept in the `t2s_task_speed` cookie (`entity_extraction:fast,complex:ultrafast`, scoped to the app's path); the server reads it on every request and adds the API's `llm_fast_*` / `llm_ultrafast_*` fields (FASTAPI-TEXT2SQL-347, -410). Normal sends nothing. Ultrafast exists only for GPT-6.2 Astra and GPT-6.2 Sol; the API uses Fast on the other models. In the bring-your-own-key demo the visitor's key pays for it. The subtitle toggles, the UI language and the voice slots were removed because they did not work properly. Subtitles still follow `ENABLE_SPOKEN_SUBTITLES` and `ENABLE_USER_TRANSCRIPT_SUBTITLES`, and the URL overrides `spokenSubtitles=0/1` and `userTranscriptSubtitles=0/1` still reach `/session`.
 
 About credits the publisher (A Fistful of Reels, linking to its X profile), the AI agents, links to X, YouTube and TikTok, OpenAI GPT Live voice, the model providers used by the database pipeline, and the model that reads a photo (`Picture recognition via OpenAI GPT-6.2 Sol`, which must be re-checked against the upstream `llm_model_vision` default whenever that moves); shows data-source and technology credits; and carries the required legal attributions and a copyright line.
 
 ### Interface languages
 
-The texts of the interface (control row, status line, menu, Settings, About, key dialogs, welcome, tips, messages, feedback row, splash lines) are in `app/lang/<code>.json`, one file per language, all with the same keys. The server reads every file of the folder at startup and puts them in the page.
+The texts of the interface (control row, status line, menu, Settings, About, key dialogs, welcome, tips, messages, feedback row, splash lines, and since 2.7.0 the labels of the detail sheets) are in `app/lang/<code>.json`, one file per language, all with the same keys. The server reads every file of the folder at startup and puts them in the page.
 
-The page takes the first of these that has a file (2.6.0):
+The whole screen, menus and results alike, takes the first of these that has a file (2.7.0; until 2.6.0 the results had their own language, and a French question under an English persona gave a screen half in each):
 
 1. the language picked in Settings, unless it is "Automatic" (`localStorage`, `voiceAgent.pageLanguage`);
-2. the language of the persona the user has chosen, or that `?soul=` names;
-3. the browser's first language, which is not always that of its menus;
-4. English.
+2. the language of the results on screen, which is that of the question they answer (a bare title such as "Breaking Bad" says nothing and keeps the current one);
+3. the language of the persona the user has chosen, or that `?soul=` names;
+4. the browser's first language, which is not always that of its menus;
+5. English.
 
-A change applies at once to the whole page. The language of a question never changes it, and the results on screen keep theirs.
+With a language picked in Settings, the API is asked for its data in that language whatever the question's, and the page on screen is fetched again when the setting changes. The voice answers in the language spoken. In automatic, the screen turns when results are drawn, not when the question is heard, so an answer given without new results leaves it as it is; **New conversation** goes back to points 3 to 5.
 
 To add a language: copy `en.json` to `<code>.json` (`es.json`), translate the values, keep the `{placeholders}` and the leading spaces, run `node tools/check-ui-texts.mjs`, restart the app. A key missing from a file shows its English.
 
-What a file does not translate: the results and their sentences, the example questions of the home screen, the data and the personas exist in French and English only; in any other language they are in English.
+What a file does not translate: the sentences of the results, the usual crew jobs (`JOBS_FR`) and column names (`T2S_COLUMNS_FR`), the example questions of the home screen, the data and the personas exist in French and English only; in any other language they are in English.
 
 ## Launch Splash And Showcase
 

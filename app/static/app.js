@@ -21,16 +21,19 @@ function usdIn(language, amount) {
 }
 // End of the interface text lookup.
 
-// The page's own language: the one picked in Settings; else ("automatic") that of the persona the user
-// has chosen; else the browser's first one; else English. A browser whose menus are in French may still
-// announce English first (Edge, 2027-01-01), hence the setting and the persona. A question asked in
-// another language never moves the page: until 2.0.9 it did, and left the menu half translated.
-// The persona's language is known from /souls, later than the first texts: it is remembered here.
+// The screen has one language, menus and results alike: the one picked in Settings; else ("automatic")
+// that of the results on screen; else that of the persona the user has chosen; else the browser's first
+// one; else English. Menus and results each had their own until 2.6.0: a question in French under an
+// English persona gave French titles and sentences between English menus and labels (2027-01-02).
+// A browser whose menus are in French may still announce English first (Edge, 2027-01-01), hence the
+// setting and the persona. The persona's language is known from /souls, later than the first texts:
+// it is remembered here.
 const PAGE_LANGUAGE_STORAGE_KEY = "voiceAgent.pageLanguage";
 const PERSONA_LANGUAGE_STORAGE_KEY = "voiceAgent.soulLanguage";
 let pageLanguageSetting = readStoredLanguage(PAGE_LANGUAGE_STORAGE_KEY);
 let chosenPersonaLanguage = readStoredLanguage(PERSONA_LANGUAGE_STORAGE_KEY);
 let pageLanguageShown = "";
+let resultsLanguage = "";  // set by showInLanguage(), emptied by a new conversation
 
 function readStoredLanguage(key) {
   try {
@@ -49,15 +52,27 @@ function storeLanguage(key, code) {
   }
 }
 
-function pageLanguage() {
+const firstKnownLanguage = (codes) => codes.find((code) => code && Object.hasOwn(UI_TEXTS, code)) || "en";
+
+function homeLanguage() {
   const browser = String(navigator.languages?.[0] || navigator.language || "").toLowerCase().split(/[-_]/)[0];
-  return [pageLanguageSetting, chosenPersonaLanguage, browser].find((code) => code && Object.hasOwn(UI_TEXTS, code)) || "en";
+  return firstKnownLanguage([pageLanguageSetting, chosenPersonaLanguage, browser]);
 }
 
-// What the results, the example questions and the default persona start with: the page's language
-// where they have it, French or English.
+function pageLanguage() {
+  return firstKnownLanguage([pageLanguageSetting, resultsLanguage, homeLanguage()]);
+}
+
+// What the results, the example questions and the default persona start with: the language of the
+// empty page where they have it, French or English. Results never change it: a question in French
+// must not replace the default persona by the French one, which is only offered.
 function startLanguage() {
-  return normalizeUiLanguage(pageLanguage());
+  return normalizeUiLanguage(homeLanguage());
+}
+
+// The language to ask the API for, and to show, when the conversation is in `language`.
+function languageToShow(language = conversationLanguage) {
+  return normalizeUiLanguage(firstKnownLanguage([pageLanguageSetting, normalizeUiLanguage(language)]));
 }
 
 function pageText(key, values) {
@@ -309,12 +324,12 @@ let closeActiveVideoModal = null;
 
 let loadingDetailCollections = new Set();
 
-// Two languages live side by side. The page itself (control row, status line, menu, Settings, About,
-// key dialogs, welcome) has its own language, pageLanguage(): pageText() above. The results follow the
-// CONVERSATION: activeUiLanguage, re-read from each question, starting from startLanguage().
-// Never word the page with activeUiLanguage: until 2.0.9 the menu did, and one question in the other
-// language left it half English, half French.
+// activeUiLanguage is the language of the SCREEN (results, and the menus with them, see pageLanguage());
+// only showInLanguage() changes it, when something is drawn. conversationLanguage is the one the user
+// SPEAKS, re-read from each question by hearLanguage(). They differ while an answer leaves the results
+// on screen alone, and when a language is picked in Settings.
 let activeUiLanguage = startLanguage();
+let conversationLanguage = activeUiLanguage;
 let loadingMore = false;
 let autoPagesLoaded = 0;
 let pageHistory = [];
@@ -2168,7 +2183,7 @@ function buildQueryDetailsToggle(detailsText) {
   const button = document.createElement("button");
   button.className = "queryDetailsToggle";
   button.type = "button";
-  button.setAttribute("aria-label", "Toggle query details");
+  button.setAttribute("aria-label", pageText("sheet.query_details"));
   button.setAttribute("aria-expanded", "false");
   button.textContent = "▶";
   button.addEventListener("click", () => {
@@ -2764,6 +2779,7 @@ async function goHistory(direction) {
   await renderHistoryEntry(entry);
   pendingSlideshowState = null; // clear if the restored page had no viewer to read it
   restoreScrollPosition(entry);
+  void translateResultsOnScreen(); // a page seen before the language was changed in Settings
 }
 
 function clearPageHistory() {
@@ -3416,9 +3432,8 @@ function setLoadingResults(query, uiLanguage = "", { imageUrl = "", question = "
   // under it. The voice path closes it in start(); the typed path only reaches it here.
   dismissLaunchShowcase();
   setConversationActive(true);
-  activeUiLanguage = uiLanguage
-    ? normalizeUiLanguage(uiLanguage)
-    : detectUiLanguageFromText(query || lastUserTranscript);
+  const languageBehind = activeUiLanguage;
+  showInLanguage(uiLanguage || conversationLanguage);
   // A photo is always a new question, even with the same (often empty) words as the search on
   // screen: without the imageUrl test, a second wordless photo would keep the first one's answer.
   if (!imageUrl && matchesCurrentSearchRequest(query, activeUiLanguage)) {
@@ -3433,7 +3448,7 @@ function setLoadingResults(query, uiLanguage = "", { imageUrl = "", question = "
   // A second search started before the first has answered finds the waiting screen, not a page:
   // the page to give back is still the one the first search replaced.
   if (!pendingTurnOnScreen()) {
-    pageBehindPendingTurn = resultsPanel.hidden ? null : captureResultsPage();
+    pageBehindPendingTurn = resultsPanel.hidden ? null : { ...captureResultsPage(), language: languageBehind };
   }
   resultsPanel.hidden = false;
   clearActiveSpokenCard();
@@ -3459,7 +3474,7 @@ function buildPendingTurnBlock({ imageUrl = "", question = "" } = {}) {
     const image = document.createElement("img");
     image.className = "pendingTurnImage";
     image.src = imageUrl;
-    image.alt = "The photo being searched";
+    image.alt = pageText("sheet.photo_searched");
     image.decoding = "async";
     block.append(image);
   }
@@ -3472,7 +3487,7 @@ function buildPendingTurnBlock({ imageUrl = "", question = "" } = {}) {
   }
   const status = document.createElement("p");
   status.className = "pendingTurnStatus";
-  status.textContent = imageUrl ? "Reading the photo…" : "Searching…";
+  status.textContent = imageUrl ? pageText("sheet.reading_photo") : pageText("sheet.searching");
   block.append(status);
   return block;
 }
@@ -3519,6 +3534,7 @@ function restorePageBehindPendingTurn() {
     return false;
   }
   pageBehindPendingTurn = null;
+  showInLanguage(page.language);
   clearResultsContent();
   resultsContent.append(...page.nodes);
   currentPageViewSignature = page.signature;
@@ -3594,7 +3610,7 @@ function formatDate(value) {
   if (Number.isNaN(date.getTime())) {
     return text;
   }
-  return new Intl.DateTimeFormat("en-US", {
+  return new Intl.DateTimeFormat(normalizeUiLanguage(activeUiLanguage) === "fr" ? "fr-FR" : "en-US", {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -3640,37 +3656,25 @@ function formatMoney(value) {
   return `$${Math.round(amount)}`;
 }
 
-// ISO language/region codes -> readable names via Intl.DisplayNames, cached, with the
-// raw code as a graceful fallback. "en" -> "English", "GB" -> "🇬🇧 United Kingdom".
-let _languageDisplayNames = null;
-let _regionDisplayNames = null;
-function formatLanguageCode(languageCode) {
-  const code = String(languageCode || "").trim().toLowerCase();
-  if (!code) {
-    return "";
-  }
+// ISO language/region codes -> readable names in the language of the screen, via Intl.DisplayNames,
+// cached, with the raw code as a graceful fallback. "en" -> "English" / "Anglais".
+const displayNamesCache = {};
+function displayName(type, code) {
+  const language = pageLanguage();
   try {
-    if (!_languageDisplayNames) {
-      _languageDisplayNames = new Intl.DisplayNames(["en"], { type: "language" });
-    }
-    return _languageDisplayNames.of(code) || code.toUpperCase();
+    const names = displayNamesCache[type + language] ??= new Intl.DisplayNames([language], { type });
+    return capitalizeFirst(names.of(code)) || code.toUpperCase();
   } catch (error) {
     return code.toUpperCase();
   }
 }
+function formatLanguageCode(languageCode) {
+  const code = String(languageCode || "").trim().toLowerCase();
+  return code ? displayName("language", code) : "";
+}
 function countryName(countryCode) {
   const code = String(countryCode || "").trim().toUpperCase();
-  if (!code) {
-    return "";
-  }
-  try {
-    if (!_regionDisplayNames) {
-      _regionDisplayNames = new Intl.DisplayNames(["en"], { type: "region" });
-    }
-    return _regionDisplayNames.of(code) || code;
-  } catch (error) {
-    return code;
-  }
+  return code ? displayName("region", code) : "";
 }
 
 // A country shown as its flag emoji (a Unicode regional-indicator pair) instead of the
@@ -3743,15 +3747,15 @@ function prettyEpisodeType(type) {
   if (!value || value === "standard") {
     return "";
   }
-  return prettyLabel(value);
+  return typeLabel(value);
 }
 
 // TMDb GENDER code -> label; "" (tile dropped) for 0/unknown/missing. VOICE-AGENT-092.
 function formatGender(gender) {
   const code = Number(gender);
-  if (code === 1) return "Female";
-  if (code === 2) return "Male";
-  if (code === 3) return "Non-binary";
+  if (code === 1) return pageText("sheet.female");
+  if (code === 2) return pageText("sheet.male");
+  if (code === 3) return pageText("sheet.non_binary");
   return "";
 }
 
@@ -3770,6 +3774,21 @@ function splitList(value, cap = 12) {
     items = text.split(delimiter);
   }
   return items.map((item) => String(item ?? "").trim()).filter(Boolean).slice(0, cap);
+}
+
+// A kind the API names with a code ("keyword", "sound_system", "Behind the Scenes"), in the language of
+// the screen; a code without a text in app/lang is only tidied up.
+function typeLabel(type) {
+  const code = String(type || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!code) return "";
+  return findText(pageLanguage(), `types.${code}`) ?? findText("en", `types.${code}`) ?? prettyLabel(type);
+}
+
+// "1 episode", "13 episodes"; "" without a number. `noun` is "episode" or "season".
+function countText(noun, value) {
+  const count = Number(value);
+  if (!count) return "";
+  return count === 1 ? pageText(`sheet.one_${noun}`) : pageText(`sheet.many_${noun}s`, { count });
 }
 
 function prettyLabel(key) {
@@ -3991,7 +4010,7 @@ function appendMetric(parent, label, value, { record = null } = {}) {
     button.className = "detailMetricValue detailMetricLink";
     button.type = "button";
     button.textContent = formatted;
-    button.setAttribute("aria-label", `Open ${formatted}`);
+    button.setAttribute("aria-label", pageText("sheet.open", { title: formatted }));
     button.addEventListener("click", () => {
       showRecordDetail(record).catch((error) => {
         log("detail metric click error", error.message);
@@ -4273,7 +4292,7 @@ function cardSpecFromRecord(record) {
   if (record.ID_EPISODE || type === "episode") {
     // VOICE-AGENT-199: the API names the title EPISODE_TITLE (T2S column); TITLE is its
     // deprecated duplicate, kept as a fallback until FASTAPI-TEXT2SQL-179 drops it.
-    const title = record.EPISODE_TITLE || record.TITLE || record.CONTENT_TITLE || `Episode ${record.EPISODE_NUMBER || ""}`;
+    const title = record.EPISODE_TITLE || record.TITLE || record.CONTENT_TITLE || pageText("sheet.episode_number", { number: record.EPISODE_NUMBER || "" });
     const episodeLabel = record.SEASON_NUMBER !== undefined && record.EPISODE_NUMBER !== undefined
       ? `S${String(record.SEASON_NUMBER).padStart(2, "0")}E${String(record.EPISODE_NUMBER).padStart(2, "0")}`
       : "";
@@ -4294,12 +4313,12 @@ function cardSpecFromRecord(record) {
   if (record.ID_SEASON || type === "season") {
     const seasonNumber = Number(record.SEASON_NUMBER);
     // VOICE-AGENT-199: SEASON_TITLE first, TITLE as the deprecated fallback.
-    const title = record.SEASON_TITLE || record.TITLE || (seasonNumber === 0 ? "Specials" : `Season ${record.SEASON_NUMBER || ""}`);
+    const title = record.SEASON_TITLE || record.TITLE || (seasonNumber === 0 ? pageText("sheet.specials") : pageText("sheet.season_number", { number: record.SEASON_NUMBER || "" }));
     return withRecordDetail({
       title,
       subtitle: firstValue(formatDate(record.DAT_AIR), record.AIR_YEAR),
       imageUrl: tmdbImage(record.POSTER_PATH, "w342"),
-      meta: [record.EPISODE_COUNT ? `${record.EPISODE_COUNT} episodes` : "", formatDate(record.DAT_AIR)],
+      meta: [countText("episode", record.EPISODE_COUNT), formatDate(record.DAT_AIR)],
       // Same leftover as the episode card above. A season now carries its own IMDb figure,
       // rolled up from its episodes (season 3 of House of the Dragon: 8.29 on 7 rated
       // episodes), so the tile that -139 had to leave empty can finally be filled.
@@ -4315,8 +4334,8 @@ function cardSpecFromRecord(record) {
     const years = firstYear || lastYear ? `${firstYear}-${lastYear}` : "";
     const meta = [
       years,
-      record.NUMBER_OF_SEASONS ? `${record.NUMBER_OF_SEASONS} seasons` : "",
-      record.NUMBER_OF_EPISODES ? `${record.NUMBER_OF_EPISODES} episodes` : "",
+      countText("season", record.NUMBER_OF_SEASONS),
+      countText("episode", record.NUMBER_OF_EPISODES),
     ];
     return withRecordDetail({
       title,
@@ -4337,7 +4356,7 @@ function cardSpecFromRecord(record) {
       record.BIRTH_YEAR && record.DEATH_YEAR
         ? `${record.BIRTH_YEAR} - ${record.DEATH_YEAR}`
         : record.BIRTH_YEAR
-        ? `b. ${record.BIRTH_YEAR}`
+        ? pageText("sheet.born_short", { year: record.BIRTH_YEAR })
         : "";
     return withRecordDetail({
       title,
@@ -4393,16 +4412,16 @@ function cardSpecFromRecord(record) {
       title: name || "Result",
       imageUrl: imageUrl(record.POSTER_PATH || record.WIKIPEDIA_IMAGE_PATH || occupationImage, "w342"),
       meta: [
-        record.TOPIC_TYPE,
-        record.LIST_TYPE,
-        record.COLLECTION_TYPE,
-        record.MOVEMENT_TYPE,
-        record.TECHNICAL_TYPE ? prettyLabel(record.TECHNICAL_TYPE) : "",
-        record.GROUP_TYPE,
-        record.DEATH_TYPE,
-        record.AWARD_TYPE,
-        record.NOMINATION_TYPE,
-        record.LOCATION_TYPE ? prettyLabel(record.LOCATION_TYPE) : "",
+        typeLabel(record.TOPIC_TYPE),
+        typeLabel(record.LIST_TYPE),
+        typeLabel(record.COLLECTION_TYPE),
+        typeLabel(record.MOVEMENT_TYPE),
+        typeLabel(record.TECHNICAL_TYPE),
+        typeLabel(record.GROUP_TYPE),
+        typeLabel(record.DEATH_TYPE),
+        typeLabel(record.AWARD_TYPE),
+        typeLabel(record.NOMINATION_TYPE),
+        typeLabel(record.LOCATION_TYPE),
       ],
       rating: record.IMDB_RATING,
       overview: record.OVERVIEW || record.DESCRIPTION || "",
@@ -4426,7 +4445,7 @@ function appendAggregateCard(grid, record) {
     }
     const item = document.createElement("div");
     item.className = "search-poster-card-text";
-    appendText(item, "search-poster-card-title", prettyLabel(key));
+    appendText(item, "search-poster-card-title", columnLabel(key));
     appendText(item, "search-poster-card-year", formatted);
     content.append(item);
   });
@@ -4606,7 +4625,7 @@ function renderScalarCards(container, rows, columns) {
     value.textContent = formatMetric(m.value, m.unit);
     const label = document.createElement("div");
     label.className = "t2sNumberLabel";
-    label.textContent = prettyLabel(m.name);
+    label.textContent = columnLabel(m.name);
     card.append(value, label);
     section.append(card);
   });
@@ -5203,7 +5222,7 @@ function askText2SqlFollowUp(text) {
   clientLog("drill_down_follow_up", { length: question.length });
   if (canSendTypedRealtimeTurn()) {
     lastUserTranscript = question;
-    activeUiLanguage = detectUiLanguageFromText(question);
+    hearLanguage(question);
     if (dc?.readyState === "open") {
       addRetainedContext({ type: "user", text: question });
       sendTypedRealtimeTurn(question);
@@ -6446,7 +6465,7 @@ function renderRawTable(container, rows, columns) {
   const headRow = document.createElement("tr");
   keys.forEach((k) => {
     const th = document.createElement("th");
-    th.textContent = prettyLabel(k);
+    th.textContent = columnLabel(k);
     headRow.append(th);
   });
   thead.append(headRow);
@@ -6655,6 +6674,26 @@ function text2SqlMetricLabel(name, lang) {
     return t2sLang(lang) === "fr" ? entry[1] : entry[0];
   }
   return prettyLabel(name).toLowerCase();
+}
+
+// A column of the SQL as a heading. The names the query makes up have no French: they stay as they are.
+const T2S_COLUMNS_FR = {
+  MOVIE_TITLE: "Film", SERIE_TITLE: "Série", EPISODE_TITLE: "Épisode", SEASON_TITLE: "Saison", CONTENT_TITLE: "Titre", TITLE: "Titre",
+  ORIGINAL_TITLE: "Titre original", PERSON_NAME: "Nom", COMPANY_NAME: "Société", NETWORK_NAME: "Chaîne", GENRE_NAME: "Genre",
+  COLLECTION_NAME: "Collection", TOPIC_NAME: "Thème", LIST_NAME: "Liste", MOVEMENT_NAME: "Mouvement", AWARD_NAME: "Récompense",
+  NOMINATION_NAME: "Nomination", LOCATION_NAME: "Lieu", LOCATION_TYPE: "Type de lieu", GROUP_NAME: "Groupe", OCCUPATION_NAME: "Profession",
+  CAST_CHARACTER: "Personnage", CREW_JOB: "Fonction", CREW_DEPARTMENT: "Département", CONTENT_TYPE: "Type", GENDER: "Genre",
+  RELEASE_YEAR: "Année de sortie", FIRST_AIR_YEAR: "Année de diffusion", AIR_YEAR: "Année de diffusion", YEAR: "Année", DECADE: "Décennie",
+  DAT_AIR: "Diffusion", BIRTHDAY: "Naissance", DEATHDAY: "Décès", SEASON_NUMBER: "Saison", EPISODE_NUMBER: "Épisode",
+  EPISODE_COUNT: "Nombre d'épisodes", PERSON_COUNT: "Nombre de personnes", AWARD_COUNT: "Nombre de récompenses", COUNT: "Nombre",
+  TOTAL: "Total", TOTAL_COUNT: "Total", TOTAL_REVENUE: "Recettes totales", TOTAL_BUDGET: "Budget total", AVERAGE_RATING: "Note moyenne",
+  ORIGINAL_LANGUAGE: "Langue d'origine", COUNTRY_OF_BIRTH: "Pays de naissance", ORIGIN_COUNTRY: "Pays d'origine",
+};
+
+function columnLabel(name) {
+  const key = String(name || "").toUpperCase();
+  const french = t2sLang() === "fr" && (T2S_COLUMNS_FR[key] || T2S_METRIC_LABELS[key]?.[1]);
+  return french ? capitalizeFirst(french) : prettyLabel(name);
 }
 
 function capitalizeFirst(text) {
@@ -9854,8 +9893,7 @@ function handleTypedRepresentationRequest(text) {
   if (!view || resultsPanel.hidden || !(t2sView && t2sView.body?.isConnected)) {
     return false;
   }
-  const lang = detectUiLanguageFromText(text);
-  activeUiLanguage = lang;
+  const lang = hearLanguage(text);
   lastUserTranscript = text;
   questionInput.value = "";
   syncQuestionInputUi();
@@ -9894,11 +9932,67 @@ const DEPARTMENTS_FR = {
   "Visual Effects": "Effets visuels", Lighting: "Éclairage", Crew: "Équipe technique", Creator: "Création",
 };
 
-function departmentLabel(department) {
-  return uiText(department, DEPARTMENTS_FR[department] || department);
+// A credit may join several of them: "Creator, Production".
+function creditLabel(text, french) {
+  const clean = String(text || "").trim();
+  return uiText(clean, uniqueNonEmpty(clean.split(",").map((part) => french[part.trim()] || part)).join(", "));
 }
 
-// UI wording for the labels this feature adds, in the language of the conversation.
+// What TMDb adds to a role, in English only: "Murphy (voice) (uncredited)", "Self (archive footage)".
+function roleLabel(role) {
+  const text = String(role || "");
+  return uiText(text, text.replace(/\(uncredited\)/gi, "(non crédité)").replace(/\(voice\)/gi, "(voix)")
+    .replace(/\(archive footage\)/gi, "(images d'archives)").replace(/\bSelf\b/g, "Son propre rôle"));
+}
+
+function departmentLabel(department) {
+  return creditLabel(department, DEPARTMENTS_FR);
+}
+
+// The usual TMDb jobs, in English only in the database; the rarer ones stay in English.
+const JOBS_FR = {
+  "Director": "Réalisation", "Co-Director": "Coréalisation", "Assistant Director": "Assistance à la réalisation",
+  "First Assistant Director": "Premier assistant réalisateur", "Second Assistant Director": "Second assistant réalisateur", "Second Unit Director": "Réalisation de la seconde équipe",
+  "Script Supervisor": "Scripte", "Screenplay": "Scénario", "Writer": "Scénario",
+  "Co-Writer": "Coscénario", "Story": "Histoire", "Novel": "Roman",
+  "Book": "Livre", "Author": "Auteur", "Characters": "Personnages",
+  "Original Story": "Histoire originale", "Dialogue": "Dialogues", "Adaptation": "Adaptation",
+  "Teleplay": "Scénario", "Short Story": "Nouvelle", "Comic Book": "Bande dessinée",
+  "Theatre Play": "Pièce de théâtre", "Story Editor": "Direction d'écriture", "Staff Writer": "Scénariste de l'équipe",
+  "Creator": "Création", "Producer": "Production", "Executive Producer": "Production exécutive",
+  "Co-Executive Producer": "Coproduction exécutive", "Co-Producer": "Coproduction", "Associate Producer": "Production associée",
+  "Line Producer": "Direction de production", "Supervising Producer": "Supervision de la production", "Consulting Producer": "Conseil à la production",
+  "Production Manager": "Régie générale", "Unit Production Manager": "Direction de production", "Casting": "Distribution des rôles",
+  "Director of Photography": "Direction de la photographie", "Cinematography": "Photographie", "Camera Operator": "Cadrage",
+  "Steadicam Operator": "Opérateur Steadicam", "Still Photographer": "Photographe de plateau", "Editor": "Montage",
+  "Assistant Editor": "Assistance au montage", "Original Music Composer": "Musique originale", "Music": "Musique",
+  "Composer": "Composition", "Main Title Theme Composer": "Thème du générique", "Music Supervisor": "Supervision musicale",
+  "Music Editor": "Montage musique", "Sound": "Son", "Sound Designer": "Conception sonore",
+  "Sound Editor": "Montage son", "Supervising Sound Editor": "Supervision du montage son", "Sound Mixer": "Mixage son",
+  "Sound Re-Recording Mixer": "Mixage", "Production Sound Mixer": "Prise de son", "Boom Operator": "Perche",
+  "Foley Artist": "Bruitage", "Production Design": "Conception des décors", "Art Direction": "Direction artistique",
+  "Set Decoration": "Décoration", "Property Master": "Accessoires", "Costume Design": "Création des costumes",
+  "Costume Designer": "Création des costumes", "Costume Supervisor": "Supervision des costumes", "Makeup Artist": "Maquillage",
+  "Makeup Department Head": "Direction du maquillage", "Key Makeup Artist": "Chef maquilleur", "Hairstylist": "Coiffure",
+  "Hair Department Head": "Direction de la coiffure", "Key Hair Stylist": "Chef coiffeur", "Visual Effects Supervisor": "Supervision des effets visuels",
+  "Visual Effects Producer": "Production des effets visuels", "Visual Effects": "Effets visuels", "Special Effects": "Effets spéciaux",
+  "Special Effects Supervisor": "Supervision des effets spéciaux", "Animation": "Animation", "Animation Director": "Direction de l'animation",
+  "Storyboard Artist": "Storyboard", "Stunts": "Cascades", "Stunt Coordinator": "Coordination des cascades",
+  "Stunt Double": "Doublure cascades", "Choreographer": "Chorégraphie", "Gaffer": "Chef électricien",
+  "Key Grip": "Chef machiniste", "Colorist": "Étalonnage", "Thanks": "Remerciements",
+"Narrator": "Narration",
+  "Conductor": "Direction d'orchestre", "Musician": "Musicien", "Additional Music": "Musique additionnelle",
+  "Production Designer": "Conception des décors", "Stand In": "Doublure lumière", "Sound Recordist": "Prise de son",
+  "Assistant Sound Editor": "Assistance au montage son", "Additional Editor": "Montage additionnel", "Additional Camera": "Image additionnelle",
+  "Assistant Camera": "Assistance image", "Second Unit Director of Photography": "Photographie de la seconde équipe",
+  "Post Production Consulting": "Conseil en postproduction",
+};
+
+function jobLabel(job) {
+  return creditLabel(job, JOBS_FR);
+}
+
+// French or English wording, in the language of the screen.
 function uiText(en, fr) {
   return normalizeUiLanguage(activeUiLanguage) === "fr" ? fr : en;
 }
@@ -10142,16 +10236,16 @@ function visualSubtitle(item) {
     serieAirYears(item),
     yearFromDate(item.DAT_RELEASE),
     yearFromDate(item.DAT_FIRST_AIR),
-    item.GROUP_TYPE,
-    item.DEATH_TYPE,
-    item.AWARD_TYPE,
-    item.NOMINATION_TYPE,
-    item.TECHNICAL_TYPE ? prettyLabel(item.TECHNICAL_TYPE) : "",
-    item.TOPIC_TYPE,
-    item.COLLECTION_TYPE,
-    item.LIST_TYPE,
-    item.MOVEMENT_TYPE,
-    item.LOCATION_TYPE ? prettyLabel(item.LOCATION_TYPE) : "" // VOICE-AGENT-227, the "Set in" / "Filmed in" cards
+    typeLabel(item.GROUP_TYPE),
+    typeLabel(item.DEATH_TYPE),
+    typeLabel(item.AWARD_TYPE),
+    typeLabel(item.NOMINATION_TYPE),
+    typeLabel(item.TECHNICAL_TYPE),
+    typeLabel(item.TOPIC_TYPE),
+    typeLabel(item.COLLECTION_TYPE),
+    typeLabel(item.LIST_TYPE),
+    typeLabel(item.MOVEMENT_TYPE),
+    typeLabel(item.LOCATION_TYPE) // VOICE-AGENT-227, the "Set in" / "Filmed in" cards
   );
 }
 
@@ -10165,13 +10259,13 @@ function seasonRailItems(items, idSerie) {
         item.TITLE,
         Number.isFinite(seasonNumber)
           ? seasonNumber === 0
-            ? "Specials"
-            : `Season ${seasonNumber}`
+            ? pageText("sheet.specials")
+            : pageText("sheet.season_number", { number: seasonNumber })
           : "",
-        "Season"
+        pageText("sheet.season")
       );
       const airDate = firstValue(formatDate(item.DAT_AIR), item.AIR_YEAR);
-      const episodes = item.EPISODE_COUNT ? `${item.EPISODE_COUNT} episodes` : "";
+      const episodes = countText("episode", item.EPISODE_COUNT);
       return {
         ...item,
         ID_SERIE: item.ID_SERIE || idSerie,
@@ -10186,7 +10280,7 @@ function episodeRailItems(items, idSerie, seasonNumber) {
     .filter((item) => item && typeof item === "object")
     .map((item) => {
       const episodeNumber = Number(item.EPISODE_NUMBER);
-      const episodeLabel = Number.isFinite(episodeNumber) ? `Episode ${episodeNumber}` : "Episode";
+      const episodeLabel = Number.isFinite(episodeNumber) ? pageText("sheet.episode_number", { number: episodeNumber }) : pageText("sheet.episode");
       const title = firstValue(item.EPISODE_TITLE, item.TITLE, episodeLabel);
       const airDate = firstValue(formatDate(item.DAT_AIR), item.AIR_YEAR);
       // VOICE-AGENT-139: the IMDb rating joins the subtitle, and only when it exists.
@@ -10225,11 +10319,11 @@ function uniqueNonEmpty(values) {
 
 function crewCreditLabels(item) {
   return uniqueNonEmpty([
-    item.CREW_DEPARTMENT,
-    item.CREW_JOB,
-    item.JOB,
-    item.DEPARTMENT,
-  ]);
+    departmentLabel(item.CREW_DEPARTMENT),
+    jobLabel(item.CREW_JOB),
+    jobLabel(item.JOB),
+    departmentLabel(item.DEPARTMENT),
+  ].flatMap((label) => label.split(", ")));
 }
 
 function contentCreditKey(item) {
@@ -10339,7 +10433,7 @@ function dedupePersonCrewCredits(items) {
 }
 
 function castCreditLabels(item) {
-  return uniqueNonEmpty([item.CAST_CHARACTER, item.CHARACTER, item.ROLE]);
+  return uniqueNonEmpty([item.CAST_CHARACTER, item.CHARACTER, item.ROLE].map(roleLabel));
 }
 
 // Group a content's cast by person so someone credited for several characters shows a
@@ -10683,20 +10777,20 @@ function buildSwipeImageViewer(record, {
   const previous = document.createElement("button");
   previous.className = "portraitNav portraitNavPrev";
   previous.type = "button";
-  previous.setAttribute("aria-label", "Previous image");
+  previous.setAttribute("aria-label", pageText("sheet.previous_image"));
   previous.textContent = "‹";
 
   const next = document.createElement("button");
   next.className = "portraitNav portraitNavNext";
   next.type = "button";
-  next.setAttribute("aria-label", "Next image");
+  next.setAttribute("aria-label", pageText("sheet.next_image"));
   next.textContent = "›";
 
   const slideshowButton = document.createElement("button");
   slideshowButton.className = "slideshowToggle";
   slideshowButton.type = "button";
   slideshowButton.textContent = "▶";
-  slideshowButton.setAttribute("aria-label", "Start slideshow");
+  slideshowButton.setAttribute("aria-label", pageText("sheet.slideshow_start"));
   slideshowButton.setAttribute("aria-pressed", "false");
 
   // VOICE-AGENT-175: `images` holds raw TMDb paths, not pre-built URLs. The size is picked
@@ -10737,7 +10831,7 @@ function buildSwipeImageViewer(record, {
     }
     const isRunning = Boolean(slideshowTimer);
     slideshowButton.textContent = isRunning ? "■" : "▶";
-    slideshowButton.setAttribute("aria-label", `${isRunning ? "Stop" : "Start"} slideshow`);
+    slideshowButton.setAttribute("aria-label", isRunning ? pageText("sheet.slideshow_stop") : pageText("sheet.slideshow_start"));
     slideshowButton.setAttribute("aria-pressed", isRunning ? "true" : "false");
   };
   // VOICE-AGENT-169: a deliberate move by the user wins over the automatic one. An arrow or a
@@ -10900,7 +10994,7 @@ function buildBackdropSwipeViewer(record) {
   return buildSwipeImageViewer(record, {
     kind: "backdrop",
     images,
-    altText: `${titleForRecord(record)} backdrop`,
+    altText: pageText("sheet.backdrop", { title: titleForRecord(record) }),
     viewerClass: "personPortraitViewer backdropViewer",
     counterClass: "personPortraitCounter backdropCounter",
     autoStart: true,
@@ -10924,7 +11018,7 @@ function buildDetailVisualCard(item, kind = "poster") {
   }
   if (request) {
     card.type = "button";
-    card.setAttribute("aria-label", `Open ${title}`);
+    card.setAttribute("aria-label", pageText("sheet.open", { title }));
     card.addEventListener("click", () => {
       showRecordDetail(item).catch((error) => {
         log("detail page click error", error.message);
@@ -11062,7 +11156,7 @@ function scheduleDetailRailAutoLoadCheck(rail, { allowErrorRetry = false } = {})
 // half of it while `total` counts both halves, and the API exposes no per-role total, so it
 // reports what it actually shows rather than a number that would always look short.
 function detailRailCountText(meta, role, railCardCount) {
-  return role ? String(railCardCount) : `${meta.loaded} of ${meta.total}`;
+  return role ? String(railCardCount) : pageText("sheet.count_of", { count: meta.loaded, total: meta.total });
 }
 
 function updateDetailRailHeader(collectionName) {
@@ -11100,7 +11194,7 @@ function updateDetailRailHeaderSection(section, collectionName) {
       errorText.className = "detailRailError";
       titleBlock.append(errorText);
     }
-    errorText.textContent = "Load failed";
+    errorText.textContent = pageText("sheet.load_failed");
     errorText.title = loadError;
   } else if (errorText) {
     errorText.remove();
@@ -11200,7 +11294,7 @@ function appendVisualRail(parent, title, items, { kind = "poster", collectionNam
   if (loadError) {
     const errorText = document.createElement("div");
     errorText.className = "detailRailError";
-    errorText.textContent = "Load failed";
+    errorText.textContent = pageText("sheet.load_failed");
     errorText.title = loadError;
     titleBlock.append(errorText);
   }
@@ -11212,12 +11306,12 @@ function appendVisualRail(parent, title, items, { kind = "poster", collectionNam
   previous.className = "detailRailControl";
   previous.type = "button";
   previous.textContent = "<";
-  previous.setAttribute("aria-label", `Scroll ${title} left`);
+  previous.setAttribute("aria-label", pageText("sheet.scroll_left", { title }));
   const next = document.createElement("button");
   next.className = "detailRailControl";
   next.type = "button";
   next.textContent = ">";
-  next.setAttribute("aria-label", `Scroll ${title} right`);
+  next.setAttribute("aria-label", pageText("sheet.scroll_right", { title }));
   controls.append(previous, next);
   header.append(controls);
 
@@ -11310,13 +11404,13 @@ function openVideoModal(video, { large = false, source = "click" } = {}) {
   frameWrap.classList.toggle("isLarge", large);
   const iframe = document.createElement("iframe");
   iframe.src = src;
-  iframe.title = video.VIDEO_NAME || "Video";
+  iframe.title = video.VIDEO_NAME || pageText("sheet.video");
   iframe.setAttribute("allow", "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share");
   iframe.setAttribute("allowfullscreen", "");
   const closeBtn = document.createElement("button");
   closeBtn.type = "button";
   closeBtn.className = "videoModalClose";
-  closeBtn.setAttribute("aria-label", "Close video");
+  closeBtn.setAttribute("aria-label", pageText("sheet.video_close"));
   closeBtn.textContent = "✕";
   const sizeBtn = document.createElement("button");
   sizeBtn.type = "button";
@@ -11324,8 +11418,8 @@ function openVideoModal(video, { large = false, source = "click" } = {}) {
   const syncSizeButton = () => {
     const isLarge = frameWrap.classList.contains("isLarge");
     sizeBtn.textContent = isLarge ? "⤡" : "⤢";
-    sizeBtn.setAttribute("aria-label", isLarge ? "Smaller video window" : "Larger video window");
-    sizeBtn.title = isLarge ? "Smaller window" : "Larger window";
+    sizeBtn.setAttribute("aria-label", isLarge ? pageText("sheet.video_smaller") : pageText("sheet.video_larger"));
+    sizeBtn.title = isLarge ? pageText("sheet.video_smaller") : pageText("sheet.video_larger");
   };
   syncSizeButton();
   sizeBtn.addEventListener("click", () => {
@@ -11375,11 +11469,11 @@ function pickTrailerVideo(videos, uiLanguage) {
 }
 
 function buildVideoCard(video) {
-  const name = video.VIDEO_NAME || "Video";
+  const name = video.VIDEO_NAME || pageText("sheet.video");
   const card = document.createElement("button");
   card.type = "button";
   card.className = "detailVisualCard videoCard";
-  card.setAttribute("aria-label", `Play ${name}`);
+  card.setAttribute("aria-label", pageText("sheet.play", { title: name }));
   card.addEventListener("click", () => openVideoModal(video));
 
   const media = document.createElement("div");
@@ -11405,7 +11499,7 @@ function buildVideoCard(video) {
   const text = document.createElement("div");
   text.className = "detailVisualText";
   appendText(text, "detailVisualTitle", name);
-  const subtitleText = video.VIDEO_TYPE || "";
+  const subtitleText = typeLabel(video.VIDEO_TYPE);
   if (subtitleText) {
     const subtitle = document.createElement("div");
     subtitle.className = "detailVisualSubtitle";
@@ -11426,7 +11520,7 @@ function appendVideoRail(parent, videos) {
   header.className = "detailRailHeader";
   const titleBlock = document.createElement("div");
   titleBlock.className = "detailRailTitleBlock";
-  appendText(titleBlock, "detailSubheading", "Videos");
+  appendText(titleBlock, "detailSubheading", pageText("sheet.videos"));
   header.append(titleBlock);
 
   const controls = document.createElement("div");
@@ -11435,12 +11529,12 @@ function appendVideoRail(parent, videos) {
   previous.className = "detailRailControl";
   previous.type = "button";
   previous.textContent = "<";
-  previous.setAttribute("aria-label", "Scroll Videos left");
+  previous.setAttribute("aria-label", pageText("sheet.scroll_left", { title: pageText("sheet.videos") }));
   const next = document.createElement("button");
   next.className = "detailRailControl";
   next.type = "button";
   next.textContent = ">";
-  next.setAttribute("aria-label", "Scroll Videos right");
+  next.setAttribute("aria-label", pageText("sheet.scroll_right", { title: pageText("sheet.videos") }));
   controls.append(previous, next);
   header.append(controls);
 
@@ -11498,20 +11592,20 @@ function logRecoCardsShown(record) {
 // this order for the pages that have no order of their own; the movie and series sheets
 // (VOICE-AGENT-230) place some of them by name with appendMixedRail, then skip those.
 const MIXED_VISUAL_RAILS = [
-  ["movies", "Movies", "poster"],
-  ["series", "Series", "poster"],
-  ["persons", "People", "profile"],
-  ["awards", "Awards", "poster"],
-  ["nominations", "Nominations", "poster"],
-  ["collections", "Collections", "poster"],
-  ["topics", "Topics", "poster"],
-  ["lists", "Lists", "poster"],
-  ["movements", "Movements", "poster"],
-  ["siblings", "Related technicals", "poster"],
-  ["groups", "Groups", "profile"],
-  ["deaths", "Deaths", "profile"],
-  ["companies", "Companies", "logo"],
-  ["networks", "Networks", "logo"],
+  ["movies", "poster"],
+  ["series", "poster"],
+  ["persons", "profile"],
+  ["awards", "poster"],
+  ["nominations", "poster"],
+  ["collections", "poster"],
+  ["topics", "poster"],
+  ["lists", "poster"],
+  ["movements", "poster"],
+  ["siblings", "poster"],
+  ["groups", "profile"],
+  ["deaths", "profile"],
+  ["companies", "logo"],
+  ["networks", "logo"],
 ];
 
 function appendMixedRail(parent, record, key) {
@@ -11519,8 +11613,8 @@ function appendMixedRail(parent, record, key) {
   if (!rail) {
     return false;
   }
-  const [collectionName, title, kind] = rail;
-  return appendVisualRail(parent, title, record[collectionName], { kind, collectionName });
+  const [collectionName, kind] = rail;
+  return appendVisualRail(parent, pageText(`sheet.${collectionName === "persons" ? "people" : collectionName}`), record[collectionName], { kind, collectionName });
 }
 
 function appendMixedVisualSections(parent, record, { skip = [] } = {}) {
@@ -11572,12 +11666,12 @@ const TITLE_SHEET_PLACED_RAILS = ["companies", "networks", "awards", "nomination
 function appendTitleSheetRails(body, record, { castCredits, crewCredits, seasons = null }) {
   appendVideoRail(body, record.videos); // VOICE-AGENT-070
   if (seasons) {
-    appendVisualRail(body, "Seasons", seasons, { kind: "poster", collectionName: "seasons" });
+    appendVisualRail(body, pageText("sheet.seasons"), seasons, { kind: "poster", collectionName: "seasons" });
   }
-  if (!appendVisualRail(body, "Cast", castCredits, { kind: "profile", collectionName: "cast" })) {
-    appendList(body, "Cast", namesFrom(castCredits, "PERSON_NAME", Infinity));
+  if (!appendVisualRail(body, pageText("sheet.cast"), castCredits, { kind: "profile", collectionName: "cast" })) {
+    appendList(body, pageText("sheet.cast"), namesFrom(castCredits, "PERSON_NAME", Infinity));
   }
-  appendVisualRail(body, "Crew", crewCredits, { kind: "profile", collectionName: "crew" });
+  appendVisualRail(body, pageText("sheet.crew"), crewCredits, { kind: "profile", collectionName: "crew" });
   appendMixedRail(body, record, "companies");
   appendMixedRail(body, record, "networks");
   appendMixedRail(body, record, "awards");
@@ -11598,13 +11692,13 @@ function appendTitleSheetRails(body, record, { castCredits, crewCredits, seasons
   appendTitleLocationRails(body, record); // VOICE-AGENT-227
   appendMixedRail(body, record, "movements");
   appendMixedRail(body, record, "topics");
-  appendVisualRail(body, "Technicals", record.technicals, { kind: "poster", collectionName: "technicals" });
+  appendVisualRail(body, pageText("sheet.technicals"), record.technicals, { kind: "poster", collectionName: "technicals" });
   // FASTAPI-152: cross-type T2S collection rail, movies and series mixed in release order.
-  appendVisualRail(body, record.collection_name || "Collection", record.collection_movies, { kind: "poster", collectionName: "collection_movies" });
+  appendVisualRail(body, record.collection_name || pageText("sheet.collection"), record.collection_movies, { kind: "poster", collectionName: "collection_movies" });
   appendMixedRail(body, record, "collections");
   appendMixedRail(body, record, "lists");
-  appendVisualRail(body, "Similar", record.similar, { kind: "poster", collectionName: "similar" });
-  appendVisualRail(body, "Recommended", record.recommendations, { kind: "poster", collectionName: "recommendations" });
+  appendVisualRail(body, pageText("sheet.similar"), record.similar, { kind: "poster", collectionName: "similar" });
+  appendVisualRail(body, pageText("sheet.recommended"), record.recommendations, { kind: "poster", collectionName: "recommendations" });
   // The movies sharing the most topics with this one (computed daily from the topics of both
   // films, sequels of the same saga left out). Movies only: a series record has no `like`.
   appendVisualRail(body, uiText("Same topics", "Mêmes thèmes"), record.like, { kind: "poster", collectionName: "like" });
@@ -11659,7 +11753,7 @@ function locationEpisodeRailItems(items) {
         : "";
       return {
         ...item,
-        EPISODE_TITLE: firstValue(item.EPISODE_TITLE, code, "Episode"),
+        EPISODE_TITLE: firstValue(item.EPISODE_TITLE, code, pageText("sheet.episode")),
         EPISODE_SUBTITLE: uniqueNonEmpty([item.SERIE_TITLE, code, item.AIR_YEAR]).join(" / "),
       };
     });
@@ -11705,7 +11799,7 @@ function appendTitleLocationRails(parent, record) {
 // film or series it IS when it is one (source_entity), then its adaptations in two rails paged
 // like the person credits (collection=movies / collection=series).
 function appendSourceWorkSheet(body, metrics, record) {
-  appendMetric(metrics, "Type", sourceWorkKindLabel(record));
+  appendMetric(metrics, pageText("sheet.type"), sourceWorkKindLabel(record));
   appendMetric(metrics, uiText("Year", "Année"), sourceWorkYear(record));
   appendMetric(metrics, uiText("Movies", "Films"), record.MOVIE_COUNT);
   appendMetric(metrics, uiText("Series", "Séries"), record.SERIE_COUNT);
@@ -11941,15 +12035,15 @@ function appendBriefControls(body, record) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "detailBriefButton";
-  button.title = "What's the big deal?";
-  button.setAttribute("aria-label", "Brief me: what matters about this record");
+  button.title = pageText("sheet.brief_title");
+  button.setAttribute("aria-label", pageText("sheet.brief_aria"));
   const icon = document.createElement("span");
   icon.className = "detailBriefIcon";
   icon.setAttribute("aria-hidden", "true");
   icon.textContent = "🧠";
   const label = document.createElement("span");
   label.className = "detailBriefText";
-  label.textContent = briefInFlightKey === key ? "Thinking…" : "Brief me";
+  label.textContent = briefInFlightKey === key ? pageText("sheet.brief_busy") : pageText("sheet.brief");
   button.append(icon, label);
   button.disabled = briefInFlightKey === key;
   button.addEventListener("click", () => {
@@ -11984,7 +12078,7 @@ function showBriefEssentials(row, text) {
     anchor.after(block);
   }
   block.replaceChildren();
-  appendText(block, "detailBriefLabel", "The essentials");
+  appendText(block, "detailBriefLabel", pageText("sheet.essentials"));
   appendText(block, "detailBriefBody", text);
 }
 
@@ -11996,7 +12090,7 @@ function setBriefButtonBusy(row, busy) {
   button.disabled = busy;
   const label = button.querySelector(".detailBriefText");
   if (label) {
-    label.textContent = busy ? "Thinking…" : "Brief me";
+    label.textContent = busy ? pageText("sheet.brief_busy") : pageText("sheet.brief");
   }
 }
 
@@ -12151,7 +12245,7 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
 
   const body = document.createElement("div");
   body.className = "singleDetailBody";
-  appendText(body, "singleDetailEyebrow", loading ? "Loading details..." : "");
+  appendText(body, "singleDetailEyebrow", loading ? pageText("sheet.loading") : "");
   // The title and the "Brief me" button share one row: the button sits after the title and
   // wraps under it only when the line is full, so it no longer costs a row of its own.
   const head = document.createElement("div");
@@ -12176,11 +12270,11 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     const crewCredits = dedupePersonCrewCredits(record.crew);
     const castCredits = dedupePersonCastCredits(record.cast);
     const episodeNumber = record.EPISODE_NUMBER !== null && record.EPISODE_NUMBER !== undefined
-      ? `Episode ${record.EPISODE_NUMBER}`
+      ? pageText("sheet.episode_number", { number: record.EPISODE_NUMBER })
       : "";
-    appendMetric(metrics, "Episode", episodeNumber);
-    appendMetric(metrics, "Aired", firstValue(formatDate(record.DAT_AIR), record.AIR_YEAR));
-    appendMetric(metrics, "Duration", formatRuntime(record.RUNTIME));
+    appendMetric(metrics, pageText("sheet.episode"), episodeNumber);
+    appendMetric(metrics, pageText("sheet.aired"), firstValue(formatDate(record.DAT_AIR), record.AIR_YEAR));
+    appendMetric(metrics, pageText("sheet.duration"), formatRuntime(record.RUNTIME));
     // VOICE-AGENT-139: IMDb only, like every other sheet in the app. Movies, series,
     // people, collections all display IMDb and nothing else, so surfacing a TMDb score
     // here made the episode the one odd sheet out. It also actively misled: three voters
@@ -12190,12 +12284,12 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     // yet. (Replaces the labelled TMDb / TMDb votes pair, and the VOICE-AGENT-091 votes
     // tile it came from: the vote count now rides inside the IMDb value, "7.8 (15k)".)
     appendMetric(metrics, "IMDb", formatImdbRating(record));
-    appendMetric(metrics, "Type", prettyEpisodeType(record.EPISODE_TYPE));  // premiere/finale/mid-season only
+    appendMetric(metrics, pageText("sheet.type"), prettyEpisodeType(record.EPISODE_TYPE));  // premiere/finale/mid-season only
     if (metrics.children.length) {
       body.append(metrics);
     }
-    appendVisualRail(body, "Series", record.series ? [record.series] : [], { kind: "poster" });
-    appendVisualRail(body, "Season", record.season ? [{ ...record.season, ID_SERIE: record.ID_SERIE }] : [], { kind: "poster" });
+    appendVisualRail(body, uiText("Series", "Série"), record.series ? [record.series] : [], { kind: "poster" });
+    appendVisualRail(body, pageText("sheet.season"), record.season ? [{ ...record.season, ID_SERIE: record.ID_SERIE }] : [], { kind: "poster" });
     // VOICE-AGENT-141: the sibling episodes of this season, mirroring the seasons rail a
     // season sheet got in -140. Placed right after Season so the page keeps reading as a
     // descent: the show, its season, that season's episodes, then this episode's own
@@ -12203,23 +12297,23 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     // buildDetailVisualCard, which honours IS_CURRENT for any rail.
     appendVisualRail(
       body,
-      "Episodes",
+      pageText("sheet.episodes"),
       episodeRailItems(record.episodes, record.ID_SERIE, record.SEASON_NUMBER),
       { kind: "poster", collectionName: "episodes" }
     );
-    if (!appendVisualRail(body, "Cast", castCredits, { kind: "profile", collectionName: "cast" })) {
-      appendList(body, "Cast", namesFrom(castCredits, "PERSON_NAME", Infinity));
+    if (!appendVisualRail(body, pageText("sheet.cast"), castCredits, { kind: "profile", collectionName: "cast" })) {
+      appendList(body, pageText("sheet.cast"), namesFrom(castCredits, "PERSON_NAME", Infinity));
     }
-    appendVisualRail(body, "Crew", crewCredits, { kind: "profile", collectionName: "crew" });
+    appendVisualRail(body, pageText("sheet.crew"), crewCredits, { kind: "profile", collectionName: "crew" });
     // VOICE-AGENT-232: the episode's own places (FASTAPI-TEXT2SQL-334), same rails as a series
     // sheet. Usually absent: most episodes have no place of their own.
     appendTitleLocationRails(body, record);
     appendVisualRail(
       body,
-      "Stills",
+      pageText("sheet.stills"),
       (Array.isArray(record.stills) ? record.stills : []).map((item, index) => ({
         ...item,
-        TITLE: `${titleForRecord(record)} still ${index + 1}`,
+        TITLE: pageText("sheet.still", { title: titleForRecord(record), number: index + 1 }),
       })),
       { kind: "poster" }
     );
@@ -12227,8 +12321,8 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
   } else if (record.ID_SEASON || String(record.CONTENT_TYPE || "").toLowerCase() === "season") {
     const crewCredits = dedupePersonCrewCredits(record.crew);
     const castCredits = dedupePersonCastCredits(record.cast);
-    appendMetric(metrics, "Aired", firstValue(formatDate(record.DAT_AIR), record.AIR_YEAR));
-    appendMetric(metrics, "Episodes", record.EPISODE_COUNT);
+    appendMetric(metrics, pageText("sheet.aired"), firstValue(formatDate(record.DAT_AIR), record.AIR_YEAR));
+    appendMetric(metrics, pageText("sheet.episodes"), record.EPISODE_COUNT);
     // VOICE-AGENT-139: the TMDb season score is gone for the same reason as the episode
     // one, IMDb is the only rating this app shows. A season carries no IMDb rating of its
     // own (IMDb rates titles and episodes, never seasons), so this tile stays empty until
@@ -12239,7 +12333,7 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     if (metrics.children.length) {
       body.append(metrics);
     }
-    appendVisualRail(body, "Series", record.series ? [record.series] : [], { kind: "poster" });
+    appendVisualRail(body, uiText("Series", "Série"), record.series ? [record.series] : [], { kind: "poster" });
     // VOICE-AGENT-140: the sibling seasons, the pendant of the collection rail on a film.
     // Placed between Series and Episodes so the page reads as a descent: the show, its
     // seasons, this season's episodes. Reuses the "seasons" collection name, so it inherits
@@ -12247,37 +12341,37 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     // card you are currently on carries the .isCurrentEntry marker.
     appendVisualRail(
       body,
-      "Seasons",
+      pageText("sheet.seasons"),
       seasonRailItems(record.seasons, record.ID_SERIE),
       { kind: "poster", collectionName: "seasons" }
     );
     appendVisualRail(
       body,
-      "Episodes",
+      pageText("sheet.episodes"),
       episodeRailItems(record.episodes, record.ID_SERIE, record.SEASON_NUMBER),
       { kind: "poster", collectionName: "episodes" }
     );
-    if (!appendVisualRail(body, "Cast", castCredits, { kind: "profile", collectionName: "cast" })) {
-      appendList(body, "Cast", namesFrom(castCredits, "PERSON_NAME", Infinity));
+    if (!appendVisualRail(body, pageText("sheet.cast"), castCredits, { kind: "profile", collectionName: "cast" })) {
+      appendList(body, pageText("sheet.cast"), namesFrom(castCredits, "PERSON_NAME", Infinity));
     }
-    appendVisualRail(body, "Crew", crewCredits, { kind: "profile", collectionName: "crew" });
+    appendVisualRail(body, pageText("sheet.crew"), crewCredits, { kind: "profile", collectionName: "crew" });
     appendWikipediaMentionRails(body, record);
   } else if (record.ID_MOVIE || String(record.CONTENT_TYPE || "").toLowerCase() === "movie") {
     const crewCredits = dedupePersonCrewCredits(record.crew);
     const castCredits = dedupePersonCastCredits(record.cast);
-    appendMetric(metrics, "Released", firstValue(formatDate(record.DAT_RELEASE), record.RELEASE_YEAR));
-    appendMetric(metrics, "Duration", formatRuntime(record.RUNTIME));
+    appendMetric(metrics, pageText("sheet.released"), firstValue(formatDate(record.DAT_RELEASE), record.RELEASE_YEAR));
+    appendMetric(metrics, pageText("sheet.duration"), formatRuntime(record.RUNTIME));
     appendMetric(metrics, "IMDb", formatRating(record.IMDB_RATING || record.IMDB_RATING_WEIGHTED));
-    appendMetric(metrics, "Popularity", formatRating(record.POPULARITY));
-    appendMetric(metrics, "Budget", formatMoney(record.BUDGET));
-    appendMetric(metrics, "Revenue", formatMoney(record.REVENUE));
-    appendMetric(metrics, "Original language", formatLanguageCode(record.ORIGINAL_LANGUAGE));
+    appendMetric(metrics, pageText("sheet.popularity"), formatRating(record.POPULARITY));
+    appendMetric(metrics, pageText("sheet.budget"), formatMoney(record.BUDGET));
+    appendMetric(metrics, pageText("sheet.revenue"), formatMoney(record.REVENUE));
+    appendMetric(metrics, pageText("sheet.original_language"), formatLanguageCode(record.ORIGINAL_LANGUAGE));
     // VOICE-AGENT-089: Director tile removed (it's already in the Crew rail below).
     // Original title only when it differs from the shown title (else it's a duplicate).
     const shownTitleKey = String(titleForRecord(record) || record.MOVIE_TITLE || "").trim().toLowerCase();
     const originalTitle = String(record.ORIGINAL_TITLE || "").trim();
     if (originalTitle && originalTitle.toLowerCase() !== shownTitleKey) {
-      appendMetric(metrics, "Original title", originalTitle);
+      appendMetric(metrics, pageText("sheet.original_title"), originalTitle);
     }
     // VOICE-AGENT-153: the Criterion spine number, when the film has one. It is the
     // collection's own editorial numbering, printed on the case, and the app already sorts
@@ -12288,38 +12382,38 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     // only skips empty strings, so it would happily render a tile reading "Spine #0".
     const criterionSpine = Number(record.ID_CRITERION_SPINE) || 0;
     if (criterionSpine > 0) {
-      appendMetric(metrics, "Criterion", `Spine #${criterionSpine}`);
+      appendMetric(metrics, "Criterion", pageText("sheet.spine", { number: criterionSpine }));
     }
     if (metrics.children.length) {
       body.append(metrics);
     }
     // Image-less label lists -> chip strips (no poster rail: image-less cards are hidden).
-    appendChipStrip(body, "Genres", (record.genres || []).map((genre) => genre && genre.GENRE_NAME));
-    appendChipStrip(body, "Spoken languages", (record.spoken_languages || []).map(formatLanguageCode));
-    appendChipStrip(body, "Production countries", (record.production_countries || []).map((code) => ({ text: countryFlag(code), title: countryName(code) })));
+    appendChipStrip(body, pageText("sheet.genres"), (record.genres || []).map((genre) => genre && genre.GENRE_NAME));
+    appendChipStrip(body, pageText("sheet.spoken_languages"), (record.spoken_languages || []).map(formatLanguageCode));
+    appendChipStrip(body, pageText("sheet.production_countries"), (record.production_countries || []).map((code) => ({ text: countryFlag(code), title: countryName(code) })));
     appendTitleSheetRails(body, record, { castCredits, crewCredits }); // VOICE-AGENT-230
   } else if (record.ID_SERIE || String(record.CONTENT_TYPE || "").toLowerCase() === "serie") {
     const crewCredits = dedupePersonCrewCredits(record.crew);
     const castCredits = dedupePersonCastCredits(record.cast);
-    appendMetric(metrics, "First aired", firstValue(formatDate(record.DAT_FIRST_AIR), record.FIRST_AIR_YEAR));
-    appendMetric(metrics, "Seasons", record.NUMBER_OF_SEASONS);
-    appendMetric(metrics, "Episodes", record.NUMBER_OF_EPISODES);
+    appendMetric(metrics, pageText("sheet.first_aired"), firstValue(formatDate(record.DAT_FIRST_AIR), record.FIRST_AIR_YEAR));
+    appendMetric(metrics, pageText("sheet.seasons"), record.NUMBER_OF_SEASONS);
+    appendMetric(metrics, pageText("sheet.episodes"), record.NUMBER_OF_EPISODES);
     appendMetric(metrics, "IMDb", formatRating(record.IMDB_RATING || record.IMDB_RATING_WEIGHTED));
-    appendMetric(metrics, "Popularity", formatRating(record.POPULARITY));
-    appendMetric(metrics, "Original language", formatLanguageCode(record.ORIGINAL_LANGUAGE));
+    appendMetric(metrics, pageText("sheet.popularity"), formatRating(record.POPULARITY));
+    appendMetric(metrics, pageText("sheet.original_language"), formatLanguageCode(record.ORIGINAL_LANGUAGE));
     // VOICE-AGENT-090: mirror the movie page — Director tile removed (it's in the Crew rail),
     // Original title only when it differs from the shown title.
     const shownSerieTitleKey = String(titleForRecord(record) || record.SERIE_TITLE || "").trim().toLowerCase();
     const originalSerieTitle = String(record.ORIGINAL_TITLE || "").trim();
     if (originalSerieTitle && originalSerieTitle.toLowerCase() !== shownSerieTitleKey) {
-      appendMetric(metrics, "Original title", originalSerieTitle);
+      appendMetric(metrics, pageText("sheet.original_title"), originalSerieTitle);
     }
     if (metrics.children.length) {
       body.append(metrics);
     }
-    appendChipStrip(body, "Genres", (record.genres || []).map((genre) => genre && genre.GENRE_NAME));
-    appendChipStrip(body, "Spoken languages", (record.spoken_languages || []).map(formatLanguageCode));
-    appendChipStrip(body, "Production countries", (record.production_countries || []).map((code) => ({ text: countryFlag(code), title: countryName(code) })));
+    appendChipStrip(body, pageText("sheet.genres"), (record.genres || []).map((genre) => genre && genre.GENRE_NAME));
+    appendChipStrip(body, pageText("sheet.spoken_languages"), (record.spoken_languages || []).map(formatLanguageCode));
+    appendChipStrip(body, pageText("sheet.production_countries"), (record.production_countries || []).map((code) => ({ text: countryFlag(code), title: countryName(code) })));
     appendTitleSheetRails(body, record, { // VOICE-AGENT-230
       castCredits,
       crewCredits,
@@ -12328,16 +12422,16 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
   } else if (record.ID_PERSON) {
     // VOICE-AGENT-092: full birth/death dates (fall back to the year), plus Gender and
     // Popularity, to match the tmdb-front person page.
-    appendMetric(metrics, "Born", firstValue(formatDate(record.BIRTHDAY), record.BIRTH_YEAR));
-    appendMetric(metrics, "Died", firstValue(formatDate(record.DEATHDAY), record.DEATH_YEAR));
-    appendMetric(metrics, "Known for", record.KNOWN_FOR_DEPARTMENT);
-    appendMetric(metrics, "Gender", formatGender(record.GENDER));
-    appendMetric(metrics, "Popularity", formatRating(record.POPULARITY));
-    appendMetric(metrics, "Country", countryFlag(record.COUNTRY_OF_BIRTH));
+    appendMetric(metrics, pageText("sheet.born"), firstValue(formatDate(record.BIRTHDAY), record.BIRTH_YEAR));
+    appendMetric(metrics, pageText("sheet.died"), firstValue(formatDate(record.DEATHDAY), record.DEATH_YEAR));
+    appendMetric(metrics, pageText("sheet.known_for"), departmentLabel(record.KNOWN_FOR_DEPARTMENT));
+    appendMetric(metrics, pageText("sheet.gender"), formatGender(record.GENDER));
+    appendMetric(metrics, pageText("sheet.popularity"), formatRating(record.POPULARITY));
+    appendMetric(metrics, pageText("sheet.country"), countryFlag(record.COUNTRY_OF_BIRTH));
     if (metrics.children.length) {
       body.append(metrics);
     }
-    appendChipStrip(body, "Also known as", splitList(record.ALSO_KNOWN_AS ?? record.ALIASES, 10));
+    appendChipStrip(body, pageText("sheet.also_known_as"), splitList(record.ALSO_KNOWN_AS ?? record.ALIASES, 10));
     // Wikidata occupations (P106), as the API orders them: preferred rank first, then the most
     // common. The name is already in the interface language, English where Wikidata has no French label.
     appendChipStrip(body, uiText("Occupations", "Professions"), (record.occupations || []).map((occupation) => occupation && ({ text: occupation.OCCUPATION_NAME, record: occupation })));
@@ -12350,21 +12444,21 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     const movieCastCredits = dedupeContentCastCredits(record.movie_cast);
     const seriesCastCredits = dedupeContentCastCredits(record.series_cast);
     const displayedMovies = knownForActing
-      ? appendVisualRail(body, "Movies", movieCastCredits, { kind: "poster", collectionName: "movie_cast" })
-      : appendVisualRail(body, "Directed or crewed", movieCrewCredits, { kind: "poster", collectionName: "movie_crew" });
+      ? appendVisualRail(body, pageText("sheet.movies"), movieCastCredits, { kind: "poster", collectionName: "movie_cast" })
+      : appendVisualRail(body, pageText("sheet.directed_or_crewed"), movieCrewCredits, { kind: "poster", collectionName: "movie_crew" });
     if (knownForActing) {
-      appendVisualRail(body, "Directed or crewed", movieCrewCredits, { kind: "poster", collectionName: "movie_crew" });
+      appendVisualRail(body, pageText("sheet.directed_or_crewed"), movieCrewCredits, { kind: "poster", collectionName: "movie_crew" });
     } else {
-      appendVisualRail(body, "Movies", movieCastCredits, { kind: "poster", collectionName: "movie_cast" });
+      appendVisualRail(body, pageText("sheet.movies"), movieCastCredits, { kind: "poster", collectionName: "movie_cast" });
     }
-    appendVisualRail(body, "Series", seriesCastCredits, { kind: "poster", collectionName: "series_cast" });
-    appendVisualRail(body, "Series crew", seriesCrewCredits, { kind: "poster", collectionName: "series_crew" });
+    appendVisualRail(body, pageText("sheet.series"), seriesCastCredits, { kind: "poster", collectionName: "series_cast" });
+    appendVisualRail(body, pageText("sheet.series_crew"), seriesCrewCredits, { kind: "poster", collectionName: "series_crew" });
     appendPerformerSongRails(body, record);
     appendMixedVisualSections(body, record);
     if (!displayedMovies) {
       appendList(
         body,
-        knownForActing ? "Known movies" : "Known crew credits",
+        knownForActing ? pageText("sheet.known_movies") : pageText("sheet.known_crew_credits"),
         // Deduped too (VOICE-AGENT-168): this text fallback listed the same title twice for the
         // same reason the rail showed the same poster twice.
         namesFrom(knownForActing ? movieCastCredits : movieCrewCredits, "MOVIE_TITLE", Infinity)
@@ -12374,31 +12468,31 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     // Shared branch for company / network / collection / topic / list / location / movement /
     // technical / genre / group / death / award / nomination / occupation. Every tile is skip-empty, so each
     // entity surfaces only the fields its own table carries (VOICE-AGENT-092).
-    appendMetric(metrics, "Type", firstValue(record.COLLECTION_TYPE, record.TOPIC_TYPE, record.LIST_TYPE, record.MOVEMENT_TYPE, record.TECHNICAL_TYPE ? prettyLabel(record.TECHNICAL_TYPE) : "", record.GROUP_TYPE, record.DEATH_TYPE, record.AWARD_TYPE, record.NOMINATION_TYPE, record.LOCATION_TYPE ? prettyLabel(record.LOCATION_TYPE) : "", record.INSTANCE_OF));
-    appendMetric(metrics, "Movies", firstValue(record.MOVIE_COUNT, record.MOVIE_WORK_COUNT));  // MOVIE_WORK_COUNT: group (VOICE-AGENT-225)
-    appendMetric(metrics, "Series", firstValue(record.SERIE_COUNT, record.SERIE_WORK_COUNT));
+    appendMetric(metrics, pageText("sheet.type"), firstValue(typeLabel(record.COLLECTION_TYPE), typeLabel(record.TOPIC_TYPE), typeLabel(record.LIST_TYPE), typeLabel(record.MOVEMENT_TYPE), typeLabel(record.TECHNICAL_TYPE), typeLabel(record.GROUP_TYPE), typeLabel(record.DEATH_TYPE), typeLabel(record.AWARD_TYPE), typeLabel(record.NOMINATION_TYPE), typeLabel(record.LOCATION_TYPE), record.INSTANCE_OF));
+    appendMetric(metrics, pageText("sheet.movies"), firstValue(record.MOVIE_COUNT, record.MOVIE_WORK_COUNT));  // MOVIE_WORK_COUNT: group (VOICE-AGENT-225)
+    appendMetric(metrics, pageText("sheet.series"), firstValue(record.SERIE_COUNT, record.SERIE_WORK_COUNT));
     if (record.ID_LOCATION) {
       appendMetric(metrics, uiText("Episodes", "Épisodes"), record.EPISODE_COUNT); // VOICE-AGENT-232
     }
     appendMetric(metrics, record.ID_GROUP ? uiText("Members", "Membres") : uiText("Persons", "Personnes"), record.PERSON_COUNT);
     appendMetric(metrics, "IMDb", formatRating(record.IMDB_RATING || record.IMDB_RATING_WEIGHTED));
-    appendMetric(metrics, "Popularity", formatRating(record.POPULARITY));           // company/collection/topic/list/movement/technical/group
-    appendMetric(metrics, "Country", countryFlag(record.ORIGIN_COUNTRY));            // company/network
-    appendMetric(metrics, "Headquarters", record.HEADQUARTERS);                      // company/network
+    appendMetric(metrics, pageText("sheet.popularity"), formatRating(record.POPULARITY));           // company/collection/topic/list/movement/technical/group
+    appendMetric(metrics, pageText("sheet.country"), countryFlag(record.ORIGIN_COUNTRY));            // company/network
+    appendMetric(metrics, pageText("sheet.headquarters"), record.HEADQUARTERS);                      // company/network
     // Provenance, only for the entities whose source value is human-readable (keyword /
     // custom / collection…). group/death/award/nomination sources are raw Wikidata property
     // codes (P108, P166…), so they are intentionally not shown.
     const sourceValue = firstValue(record.COLLECTION_SOURCE, record.TOPIC_SOURCE, record.LIST_SOURCE);
-    appendMetric(metrics, "Source", sourceValue ? prettyLabel(sourceValue) : "");
+    appendMetric(metrics, pageText("sheet.source"), typeLabel(sourceValue));
     if (metrics.children.length) {
       body.append(metrics);
     }
     // genre: which content types it applies to.
     const appliesTo = [];
-    if (record.APPLIES_TO_MOVIE) { appliesTo.push("Movies"); }
-    if (record.APPLIES_TO_SERIE) { appliesTo.push("Series"); }
-    appendChipStrip(body, "Applies to", appliesTo);
-    appendChipStrip(body, "Also known as", splitList(record.ALIASES ?? record.ALSO_KNOWN_AS, 10));
+    if (record.APPLIES_TO_MOVIE) { appliesTo.push(pageText("sheet.movies")); }
+    if (record.APPLIES_TO_SERIE) { appliesTo.push(pageText("sheet.series")); }
+    appendChipStrip(body, pageText("sheet.applies_to"), appliesTo);
+    appendChipStrip(body, pageText("sheet.also_known_as"), splitList(record.ALIASES ?? record.ALSO_KNOWN_AS, 10));
     if (record.ID_LOCATION) {
       // Locations own their movies/series rails (one per LOCATION_ROLE), so the shared builder
       // must not draw the mixed pair on top of them.
@@ -12410,9 +12504,9 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
       appendMixedVisualSections(body, record);
     }
     if (!record.movies?.length && !record.series?.length && !record.persons?.length) {
-      appendList(body, "Movies", namesFrom(record.movies, "MOVIE_TITLE", Infinity));
-      appendList(body, "Series", namesFrom(record.series, "SERIE_TITLE", Infinity));
-      appendList(body, "People", namesFrom(record.persons, "PERSON_NAME", Infinity));
+      appendList(body, pageText("sheet.movies"), namesFrom(record.movies, "MOVIE_TITLE", Infinity));
+      appendList(body, pageText("sheet.series"), namesFrom(record.series, "SERIE_TITLE", Infinity));
+      appendList(body, pageText("sheet.people"), namesFrom(record.persons, "PERSON_NAME", Infinity));
     }
   }
 
@@ -12463,7 +12557,7 @@ function detailFetchErrorText(toolName, message) {
   if (toolName === "get_source_work_detail" && /upstream_status"?\s*:\s*404/.test(String(message || ""))) {
     return uiText("This source work page is not available yet.", "La fiche de cette œuvre n'est pas encore disponible.");
   }
-  return `Detail fetch failed: ${message}`;
+  return pageText("sheet.fetch_failed", { error: message });
 }
 
 // VOICE-AGENT-108: build the spoken/typed selection the model should act on, using the
@@ -12508,10 +12602,12 @@ function maybeResolveDisambiguationByClick(record) {
   const text = disambiguationChoiceText(candidate, pending.entity);
   clientLog("disambiguation_click_resolved", { entity: pending.entity, id, text });
   if (canSendTypedRealtimeTurn()) {
-    sendTypedRealtimeTurn(text); // voice: the model resolves + continues by voice
+    sendTypedRealtimeTurn(text, { heard: false }); // voice: the model resolves + continues by voice
   } else {
+    const spoken = conversationLanguage;
     sendTextChatMessage(text, { source: "disambiguation-click" }).catch((error) =>
       clientLog("disambiguation_click_error", { error: error.message }, "error"));
+    conversationLanguage = spoken; // the sentence above is the app's own, in English
   }
 }
 
@@ -12523,7 +12619,7 @@ async function showRecordDetail(record, { skipHistory = false, ui_language = "" 
   if (!skipHistory) learnTip("card");  // a click; Back and Forward come here with skipHistory
   dismissLaunchShowcase();
   setConversationActive(true);
-  activeUiLanguage = currentUiLanguage({ ui_language });
+  showInLanguage(currentUiLanguage({ ui_language }));
   const request = detailRequestFromRecord(record);
   if (request && matchesCurrentDetailRequest(request.toolName, { ...request, ui_language: activeUiLanguage })) {
     return;
@@ -12562,7 +12658,7 @@ async function showRecordDetail(record, { skipHistory = false, ui_language = "" 
 
 function setLoadingEntityDetail(toolName, args) {
   setConversationActive(true);
-  activeUiLanguage = currentUiLanguage(args);
+  showInLanguage(currentUiLanguage(args));
   if (matchesCurrentDetailRequest(toolName, { ...args, ui_language: activeUiLanguage })) {
     resultsPanel.hidden = false;
     resultsLoader.hidden = true;
@@ -12590,14 +12686,14 @@ function setLoadingEntityDetail(toolName, args) {
   resultsContent.append(container);
   renderSingleDetail(container, {
     [`ID_${entity.toUpperCase()}`]: args.id || "",
-    CONTENT_TITLE: "Loading details...",
+    CONTENT_TITLE: pageText("sheet.loading"),
   }, { loading: true });
 }
 
 function renderEntityDetailOutput(output, args = {}, { skipHistory = false } = {}) {
   dismissLaunchShowcase();
   setConversationActive(true);
-  activeUiLanguage = currentUiLanguage({ ui_language: output.ui_language || args.ui_language });
+  showInLanguage(currentUiLanguage({ ui_language: output.ui_language || args.ui_language }));
   const outputSignature = entityDetailPageSignature(output, args);
   if (isSameRenderedEntityDetail(output, args)) {
     return;
@@ -12623,7 +12719,7 @@ function renderEntityDetailOutput(output, args = {}, { skipHistory = false } = {
 
   if (output.error) {
     const errorRecord = {
-      CONTENT_TITLE: "Unable to load details",
+      CONTENT_TITLE: pageText("sheet.unable"),
     };
     renderSingleDetail(container, errorRecord, { error: output.error });
     markRenderedPageView(outputSignature);
@@ -12636,9 +12732,9 @@ function renderEntityDetailOutput(output, args = {}, { skipHistory = false } = {
   const detail = output.detail && typeof output.detail === "object" ? output.detail : null;
   if (!detail) {
     const emptyRecord = {
-      CONTENT_TITLE: output.entity ? prettyLabel(output.entity) : "Details",
+      CONTENT_TITLE: output.entity ? typeLabel(output.entity) : pageText("sheet.details"),
     };
-    renderSingleDetail(container, emptyRecord, { error: "No detail record returned." });
+    renderSingleDetail(container, emptyRecord, { error: pageText("sheet.no_record") });
     markRenderedPageView(outputSignature);
     if (!skipHistory) {
       pushPageHistory({ type: "entityDetail", output, args });
@@ -12688,7 +12784,7 @@ async function renderText2SqlResult(output, args, { append = false, skipHistory 
     upstream.ui_language ||
     detectUiLanguageFromText(args.query || upstream.question || lastUserTranscript)
   );
-  activeUiLanguage = uiLanguage;
+  showInLanguage(uiLanguage);
   const rows = Array.isArray(upstream.result)
     ? upstream.result
     : Array.isArray(output.rows)
@@ -12934,7 +13030,7 @@ async function renderText2SqlResult(output, args, { append = false, skipHistory 
   if (grid && !grid.children.length) {
     const empty = document.createElement("div");
     empty.className = "search-poster-card-text";
-    empty.textContent = "No displayable rows.";
+    empty.textContent = pageText("sheet.no_rows");
     grid.append(empty);
   }
   if (assistantSpokenHighlightBuffer) {
@@ -13875,7 +13971,7 @@ function noteChosenPersonaLanguage() {
 }
 
 // Words the page again, whole, when its language has changed: a setting, a persona, or the language of
-// a persona chosen before this was remembered. The results on screen keep their own.
+// a persona chosen before this was remembered, or the results just drawn.
 function refreshPageLanguage(reason) {
   // The welcome is worded step by step: closeWelcome() calls again.
   if (pageLanguage() === pageLanguageShown || welcomeDialog?.open) return;
@@ -13892,9 +13988,58 @@ function refreshPageLanguage(reason) {
   // Nobody has chosen a persona: the default one follows the page.
   const fallback = !chosenSoul() && personaCatalog.find((soul) => soul.slug === (soulPreference() || personaServerDefault));
   if (fallback) showPersonaInPlace(fallback);
-  if (!sessionRunning && !textChatInFlight && resultsPanel.hidden && !retainedContext.length) {
-    activeUiLanguage = startLanguage();
+  if (reason !== "results" && !sessionRunning && !textChatInFlight && resultsPanel.hidden && !retainedContext.length) {
+    activeUiLanguage = conversationLanguage = startLanguage();
     if (!launchShowcase.hidden) void maybeShowLaunchShowcase();
+  }
+}
+
+// Called by everything that draws results: the whole screen takes their language, unless one is picked
+// in Settings.
+function showInLanguage(language) {
+  resultsLanguage = activeUiLanguage = languageToShow(language);
+  refreshPageLanguage("results");
+}
+
+// The language of what the user has just said or typed. Words that say nothing ("Breaking Bad", "The
+// Godfather") leave it as it was: read as English, a title alone would turn a French screen over.
+function hearLanguage(text) {
+  const words = foldLanguageText(text).match(/[a-z]+/g) || [];
+  const among = (list) => words.some((word) => (list || []).includes(word));
+  const english = among(LEXICONS.conversation_words_en);
+  const french = among(LEXICONS.conversation_words_fr);
+  const heard = utteranceLanguage(text)
+    || (detectUiLanguageFromText(text) === "fr" || (french && !english) ? "fr" : "")
+    || (words.length >= 4 || english ? "en" : "");
+  if (heard) conversationLanguage = heard;
+  return conversationLanguage;
+}
+
+// The page on screen was fetched in another language than the one now picked in Settings: fetches it
+// again, same search or same sheet, and replaces its entry of the history.
+async function translateResultsOnScreen() {
+  const detail = currentDetailState;
+  const search = currentSearchState;
+  const state = detail || search;
+  const language = languageToShow(activeUiLanguage);
+  if (!state || resultsPanel.hidden || normalizeUiLanguage(state.ui_language) === language) return;
+  const index = pageHistoryIndex;
+  const scrollY = window.scrollY;
+  const args = detail
+    ? { ...detail.args, toolName: detail.toolName, ui_language: language }
+    : { query: search.query, question_hashed: t2sView?.upstream?.question_hashed || search.question_hashed || null, ui_language: language };
+  try {
+    const output = detail ? await callEntityDetail(detail.toolName, args) : await callText2Sql(args);
+    // The user has moved on, or has changed their mind, while it was fetched.
+    if (output.error || state !== (currentDetailState || currentSearchState) || language !== languageToShow(activeUiLanguage)) return;
+    if (detail) renderEntityDetailOutput(output, args, { skipHistory: true });
+    else await renderText2SqlResult(output, args, { skipHistory: true });
+    if (pageHistory[index] && index === pageHistoryIndex) {
+      pageHistory[index] = cloneHistoryValue({ type: detail ? "entityDetail" : "search", output, args });
+      restoreScrollPosition({ scrollY });
+    }
+  } catch (error) {
+    clientLog("translate_results_error", { language, error: error.message }, "error");
   }
 }
 
@@ -13914,7 +14059,9 @@ function setupPageLanguageSetting() {
     input.addEventListener("change", () => {
       pageLanguageSetting = code;
       storeLanguage(PAGE_LANGUAGE_STORAGE_KEY, code);
+      activeUiLanguage = languageToShow(resultsLanguage || startLanguage());
       refreshPageLanguage("setting");
+      void translateResultsOnScreen();
     });
     const name = document.createElement("span");
     if (code) {
@@ -14269,7 +14416,7 @@ function considerPersonaOffer(text) {
 function switchConversationPersona(persona) {
   const from = conversationPersona();
   applyPersonaChoice(persona);
-  activeUiLanguage = persona.language;
+  conversationLanguage = normalizeUiLanguage(persona.language);
   clientLog("persona_switched", { from: from?.slug || "", to: persona.slug, session_running: sessionRunning });
   // No session: the next one opens with the new persona.
   if (!sessionRunning || manuallyStopped) return;
@@ -15351,6 +15498,7 @@ async function callTextChat(message, signal, { imageRef = "" } = {}) {
   const soul = soulPreference();
   const requestBody = JSON.stringify({
     message,
+    ui_language: languageToShow(),
     context: retainedContext.slice(-maxContextItems),
     ...(soul ? { soul } : {}),
     // VOICE-AGENT-158: a filename, never bytes. It is what makes a second question about the
@@ -15437,7 +15585,7 @@ function canSendTypedRealtimeTurn() {
   return sessionRunning;
 }
 
-function sendTypedRealtimeTurn(text, { createResponse = true } = {}) {
+function sendTypedRealtimeTurn(text, { createResponse = true, heard = true } = {}) {
   userTurnSerial += 1;
   clearAgentAboutRequest();
   setStatus("status.thinking", "live");
@@ -15446,8 +15594,9 @@ function sendTypedRealtimeTurn(text, { createResponse = true } = {}) {
 
   // A typed turn has no microphone transcript. Give Live the exact question and
   // language before the delegated response so its spoken answer follows the caller.
-  const language = detectUiLanguageFromText(text) === "fr" ? "French" : "English";
-  activeUiLanguage = language === "French" ? "fr" : "en";
+  // `heard` is false for a sentence the app writes itself, in English: it says nothing of the caller.
+  if (heard) hearLanguage(text);
+  const language = conversationLanguage === "fr" ? "French" : "English";
   lastUserTranscript = text;
   sendEvent({
     type: "session.thinking.append",
@@ -15620,7 +15769,7 @@ async function sendTextChatMessage(text, { source = "typed", imageRef = "" } = {
   const transcript = text || "📷 Photo";
   lastUserTranscript = transcript;
   userTurnSerial += 1;
-  activeUiLanguage = detectUiLanguageFromText(text);
+  hearLanguage(text);
   addRetainedContext({ type: "user", text: transcript });
   setStatus(attachedImageRef ? "status.reading_the_photo" : "status.thinking_in_text", "live");
   // VOICE-AGENT-186: the waiting screen, on the typed path too, but only where it hides nothing.
@@ -15632,7 +15781,7 @@ async function sendTextChatMessage(text, { source = "typed", imageRef = "" } = {
   const photoTurn = Boolean(imageRef);
   const pendingTurnPainted = !aboutRequest && (photoTurn || resultsPanel.hidden);
   if (pendingTurnPainted) {
-    setLoadingResults(text, activeUiLanguage, {
+    setLoadingResults(text, languageToShow(), {
       imageUrl: photoTurn ? lookAttachedImage?.objectUrl || "" : "",
       question: text,
     });
@@ -15746,7 +15895,7 @@ async function sendTextChatMessage(text, { source = "typed", imageRef = "" } = {
     if (!isCurrentTextChatRequest(requestGeneration, requestAbortController)) {
       return;
     }
-    const message = `Text response failed: ${error.message}`;
+    const message = pageText("sheet.text_failed", { error: error.message });
     showSubtitleText(message);
     setStatus("status.text_error", "error");
     log("text chat error", error.message);
@@ -15823,7 +15972,7 @@ async function sendTextMessage() {
     questionInput.value = "";
     syncQuestionInputUi();
     lastUserTranscript = text;
-    activeUiLanguage = detectUiLanguageFromText(text);
+    hearLanguage(text);
     if (liveSessionReady && dc?.readyState === "open") {
       addRetainedContext({ type: "user", text });
       sendTypedRealtimeTurn(text);
@@ -15839,7 +15988,7 @@ async function sendTextMessage() {
     questionInput.value = "";
     syncQuestionInputUi();
     lastUserTranscript = text;
-    activeUiLanguage = detectUiLanguageFromText(text);
+    hearLanguage(text);
     pendingRealtimeTextTurns.push(text);
     if (!sessionRunning) {
       userMicrophoneOpen = false;
@@ -17750,12 +17899,12 @@ async function sendLookVoiceTurn(imageRef, capture, options = {}) {
   if (!spokenTrigger) {
     userTurnSerial += 1;
     lastUserTranscript = transcript;
-    activeUiLanguage = detectUiLanguageFromText(words);
+    hearLanguage(words);
     addRetainedContext({ type: "user", text: transcript });
     showUserSubtitleText(transcript);
   }
 
-  const args = { query: words, ui_language: activeUiLanguage };
+  const args = { query: words, ui_language: languageToShow() };
   // Counted as tool work, because that is what it is: the mic mutes for the duration and comes
   // back when the model speaks, which is the same contract as a call the model made itself.
   toolCallsInFlight += 1;
@@ -18612,11 +18761,7 @@ function fitSearchOutputToDataChannel(output, budgetBytes) {
 // tool schema, the same rule the server applies to text_tool_definitions(). Only the picture
 // turn passes it, once, so no recovery re-query can make the API read the same photo twice.
 async function callText2Sql(args, { imageRef = "" } = {}) {
-  const uiLanguage = normalizeUiLanguage(
-    args.ui_language ||
-    detectUiLanguageFromText(args.query || lastUserTranscript)
-  );
-  activeUiLanguage = uiLanguage;
+  const uiLanguage = normalizeUiLanguage(args.ui_language || languageToShow());
   const response = await fetch(appUrl("tool/text2sql"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -19054,7 +19199,7 @@ async function handleDescribeAgentCall(item, args) {
     const response = await fetch(appUrl("agent-about"), {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question, topics: args?.topics || intent?.topics || [], soul: realtimeSessionSoul,
-        ui_language: intent?.language || activeUiLanguage || "en" }),
+        ui_language: intent?.language || conversationLanguage }),
     });
     if (!response.ok) throw new Error("Assistant presentation unavailable");
     const body = await response.json();
@@ -19529,15 +19674,15 @@ async function handleFunctionCall(item) {
   // Live transcripts arrive as fragments. A short proper-name fragment has no
   // language markers and would otherwise reset a French conversation to English.
   // Keep the backend's explicit language, or the established conversation language.
-  const spokenLanguage = detectUiLanguageFromText(lastUserTranscript || args.query);
-  args.ui_language = spokenLanguage === "fr"
+  const spokenLanguage = detectUiLanguageFromText(lastUserTranscript || args.query) === "fr"
     ? "fr"
-    : normalizeUiLanguage(args.ui_language || activeUiLanguage || currentSearchState?.ui_language || "en");
+    : normalizeUiLanguage(args.ui_language || conversationLanguage);
+  args.ui_language = languageToShow(spokenLanguage);
   if (item.name === "query_text2sql" && pronounGuardTranscript !== lastUserTranscript) {
     // VOICE-AGENT-225: a group's "they" first, then a person's "he" (VOICE-AGENT-217).
     const group = groupInFocus();
-    const groupPronoun = unresolvedGroupPronounInQuery(args.query, args.ui_language, group);
-    const pronoun = groupPronoun || unresolvedPronounInQuery(args.query, args.ui_language);
+    const groupPronoun = unresolvedGroupPronounInQuery(args.query, spokenLanguage, group);
+    const pronoun = groupPronoun || unresolvedPronounInQuery(args.query, spokenLanguage);
     if (pronoun) {
       pronounGuardTranscript = lastUserTranscript;
       returnUnresolvedPronounCall(item, args, pronoun, groupPronoun ? group : null);
@@ -19975,11 +20120,7 @@ function flushLiveInputTranscript({ allowLook = true } = {}) {
     return;
   }
   lastUserTranscript = transcript;
-  const detectedLanguage = detectUiLanguageFromText(transcript);
-  // A name alone is not evidence that the speaker changed language.
-  if (detectedLanguage === "fr" || transcript.split(/\s+/).length >= 4) {
-    activeUiLanguage = detectedLanguage;
-  }
+  hearLanguage(transcript);
   addRetainedContext({ type: "user", text: transcript });
   clientLog("user_transcript", { transcript, source: "live", start_ms, end_ms, fragments });
   if (allowLook && !agentAboutIntent(transcript)) startArmedLookTurnFromTranscript(transcript);
@@ -20102,7 +20243,7 @@ function speakLiveHoldingLine() {
     if (skip === "agent speaking" || skip === "caller speaking") armLiveHoldingLine();
     return;
   }
-  const french = activeUiLanguage === "fr";
+  const french = conversationLanguage === "fr";
   const silentMs = Date.now() - Math.max(liveLastSpeechAt, liveBusySince);
   const sent = sendEvent({
     type: "session.commentary.append",
@@ -20211,7 +20352,7 @@ async function handleServerEvent(event) {
     liveInputTranscriptFragments += 1;
     if (Number.isFinite(event.end_ms)) liveInputTranscriptEndMs = event.end_ms;
     lastUserTranscript = liveInputTranscript;
-    if (detectUiLanguageFromText(liveInputTranscript) === "fr") activeUiLanguage = "fr";
+    if (detectUiLanguageFromText(liveInputTranscript) === "fr") conversationLanguage = "fr";
     showUserSubtitleText(liveInputTranscript);
     clearTimeout(liveInputTranscriptTimer);
     liveInputTranscriptTimer = window.setTimeout(flushLiveInputTranscript, LIVE_TRANSCRIPT_QUIET_MS);
@@ -20297,7 +20438,7 @@ async function handleServerEvent(event) {
         if (answer && liveTypedTurnPending && !backend.hadTool) {
           sendEvent({ type: "session.commentary.append", delegation_id: null,
             event_id: `typed_answer_${Date.now()}`,
-            content: `Answer the caller's ${activeUiLanguage === "fr" ? "French" : "English"} question in that language, using this verified answer: ${answer.slice(0, 1350)}` });
+            content: `Answer the caller's ${conversationLanguage === "fr" ? "French" : "English"} question in that language, using this verified answer: ${answer.slice(0, 1350)}` });
         }
         backend.text = "";
         if (!backend.hadTool || answer) liveBackendResponses.delete(delegationId);
@@ -20376,7 +20517,7 @@ async function handleServerEvent(event) {
     }
     if (transcript.trim() && !asrPromptEcho) {
       lastUserTranscript = transcript.trim();
-      activeUiLanguage = detectUiLanguageFromText(lastUserTranscript);
+      hearLanguage(lastUserTranscript);
       addRetainedContext({ type: "user", text: lastUserTranscript });
       clientLog("user_transcript", { item_id: event.item_id, transcript: lastUserTranscript, ...asrConfidence });
       showUserSubtitleText(lastUserTranscript);
@@ -21496,7 +21637,9 @@ function clearConversationUi() {
   resultsEnd.hidden = true;
   currentSearchState = null;
   resetDetailState();
-  activeUiLanguage = startLanguage();
+  resultsLanguage = "";
+  activeUiLanguage = conversationLanguage = startLanguage();
+  refreshPageLanguage("new_conversation");
   loadingMore = false;
   autoPagesLoaded = 0;
   pendingReconnectResume = null;

@@ -1198,6 +1198,9 @@ class TextChatRequest(BaseModel):
     # VOICE-AGENT-158: the image this typed turn asks about, as the reference the browser got
     # back from /tool/vision-upload. A turn may legitimately carry an image and NO message.
     image_ref: str | None = None
+    # The language the results are shown in, chosen by the page (setting, else the conversation).
+    # Absent: read from the message, which takes a bare title ("Breaking Bad") for English.
+    ui_language: str | None = None
 
 
 class BriefRequest(BaseModel):
@@ -4860,7 +4863,7 @@ async def text_chat(payload: TextChatRequest) -> dict[str, Any]:
         # vision pre-stage and is reported in vision_evidence.composed_question.
         + (message if message else "[no words: the user sent a photo and nothing else]")
     )
-    ui_language = detect_ui_language_from_text(message)
+    ui_language = resolve_ui_language(payload.ui_language, message)
     initial_text2sql_args = {
         "query": message,
         "ui_language": ui_language,
