@@ -79,18 +79,6 @@ function pageText(key, values) {
   return textIn(pageLanguage(), key, values);
 }
 
-// The text of a code the data holds (a job, a column, a kind of place): undefined, not the key, when
-// no file knows that code.
-function knownText(key) {
-  return findText(pageLanguage(), key) ?? findText("en", key);
-}
-
-// A label of the results asked for in French or English. In the language of the results on screen it
-// is the page's, which may be a third one: those have labels in app/lang, no sentences in the code.
-function resultText(lang, key, values) {
-  return textIn(t2sLang(lang) === t2sLang() ? pageLanguage() : t2sLang(lang), key, values);
-}
-
 // Writes a text and leaves its key on the element, so that a change of language finds it.
 function setText(element, key) {
   element.dataset.text = key;
@@ -3794,7 +3782,7 @@ function splitList(value, cap = 12) {
 function typeLabel(type) {
   const code = String(type || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
   if (!code) return "";
-  return knownText(`types.${code}`) ?? prettyLabel(type);
+  return findText(pageLanguage(), `types.${code}`) ?? findText("en", `types.${code}`) ?? prettyLabel(type);
 }
 
 // "1 episode", "13 episodes"; "" without a number. `noun` is "episode" or "season".
@@ -4272,7 +4260,7 @@ function cardSpecFromRecord(record) {
     const kind = sourceWorkKindLabel(record);
     const year = sourceWorkYear(record);
     return withRecordDetail({
-      title: record.SOURCE_WORK_NAME || record.CONTENT_TITLE || pageText("source_works.one"),
+      title: record.SOURCE_WORK_NAME || record.CONTENT_TITLE || uiText("Source work", "Œuvre source"),
       subtitle: sourceWorkSubtitle(record),
       imageUrl: imageUrl(record.WIKIPEDIA_IMAGE_PATH || record.POSTER_PATH, "w342"),
       meta: [kind, year, sourceWorkAdaptationCount(record)],
@@ -4501,7 +4489,7 @@ function formatMetric(value, unit, lang = "") {
     case "minutes":
       return formatMinutes(number);
     case "years":
-      return pageText(number === 1 ? "sheet.one_year" : "sheet.many_years", { count: new Intl.NumberFormat("en-US").format(number) });
+      return `${new Intl.NumberFormat("en-US").format(number)} ${number === 1 ? uiText("year", "an") : uiText("years", "ans")}`;
     case "count":
       return new Intl.NumberFormat("en-US").format(Math.round(number));
     case "ratio":
@@ -4847,7 +4835,10 @@ function renderTimeline(container, rows, columns, upstream) {
   scroller.className = "t2sTimeline";
   scroller.tabIndex = 0;
   scroller.setAttribute("role", "region");
-  scroller.setAttribute("aria-label", pageText("results.timeline_span", { from: model.minYear, to: model.maxYear }));
+  scroller.setAttribute("aria-label", uiText(
+    `Timeline from ${model.minYear} to ${model.maxYear}`,
+    `Frise de ${model.minYear} à ${model.maxYear}`,
+  ));
   const track = document.createElement("div");
   track.className = "t2sTimelineTrack";
   const axis = document.createElement("div");
@@ -4879,7 +4870,7 @@ function renderTimeline(container, rows, columns, upstream) {
     apart.className = "t2sTimelineUndated";
     const heading = document.createElement("p");
     heading.className = "t2sTimelineUndatedTitle";
-    heading.textContent = pageText("results.no_date");
+    heading.textContent = uiText("No date", "Sans date");
     const list = document.createElement("div");
     list.className = "t2sTimelineUndatedList";
     model.undated.forEach((record) => {
@@ -5021,7 +5012,7 @@ function renderCompareCards(container, rows, columns, upstream) {
     model.quantities.forEach(({ column }, k) => {
       const mark = marks[k];
       const word = capitalizeFirst(text2SqlMetricLabel(column.name));
-      const valueText = text2SqlQuantityText(record[column.name], column, activeUiLanguage) || pageText("results.unknown");
+      const valueText = text2SqlQuantityText(record[column.name], column, activeUiLanguage) || uiText("unknown", "inconnu");
       const line = document.createElement("div");
       line.className = "t2sCardValue t2sCompareValue";
       const label = document.createElement("span");
@@ -5036,7 +5027,7 @@ function renderCompareCards(container, rows, columns, upstream) {
         pillText = text2SqlCompareMarkText(mark.extreme, activeUiLanguage);
         line.classList.add("isWinner");
       } else if (mark.tie) {
-        pillText = pageText("results.tie");
+        pillText = uiText("Tie", "Égalité");
       }
       if (pillText) {
         const pill = document.createElement("span");
@@ -5058,7 +5049,7 @@ function renderCompareCards(container, rows, columns, upstream) {
     }
     root.append(card);
   });
-  root.setAttribute("aria-label", `${pageText("views.compare-cards")}: ${titles.filter(Boolean).join(", ")}`);
+  root.setAttribute("aria-label", `${uiText("Side by side", "Côte à côte")}: ${titles.filter(Boolean).join(", ")}`);
   container.append(root);
 }
 
@@ -5102,7 +5093,7 @@ function renderFactCard(container, rows, columns, upstream) {
   quantity.textContent = word;
   const value = document.createElement("div");
   value.className = "t2sFactValue";
-  value.textContent = valueText || pageText("results.not_in_database");
+  value.textContent = valueText || uiText("Not in the database", "Absent de la base");
   body.append(quantity, value);
   const full = model.column.role === "metric" && model.column.unit ? formatMetric(model.value, model.column.unit) : "";
   if (valueText && full && full !== valueText) {
@@ -5622,7 +5613,7 @@ function renderMap(container, rows, columns, upstream) {
     svg.setAttribute("viewBox", `0 0 ${model.width} ${model.height}`);
     svg.setAttribute("class", "t2sMapSvg");
     svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", pageText("map.world"));
+    svg.setAttribute("aria-label", fr ? "Carte du monde" : "World map");
     const land = document.createElementNS(T2S_SVG_NS, "path");
     land.setAttribute("class", "t2sMapLand");
     land.setAttribute("d", model.land);
@@ -5706,7 +5697,7 @@ function renderMap(container, rows, columns, upstream) {
     hidden.className = "srOnly";
     const table = document.createElement("table");
     const head = document.createElement("tr");
-    [pageText("sheet.country"), model.legendTitle || pageText("map.on_map")].forEach((text) => {
+    [fr ? "Pays" : "Country", model.legendTitle || (fr ? "Sur la carte" : "On the map")].forEach((text) => {
       const th = document.createElement("th");
       th.scope = "col";
       th.textContent = text;
@@ -5717,7 +5708,7 @@ function renderMap(container, rows, columns, upstream) {
     const tbody = document.createElement("tbody");
     model.rows.forEach((row) => {
       const tr = document.createElement("tr");
-      [row.name, row.valueText || (row.onMap ? pageText("map.yes") : pageText("map.off_map"))].forEach((text) => {
+      [row.name, row.valueText || (row.onMap ? (fr ? "oui" : "yes") : (fr ? "hors carte" : "not on the map"))].forEach((text) => {
         const td = document.createElement("td");
         td.textContent = text;
         tr.append(td);
@@ -5733,7 +5724,7 @@ function renderMap(container, rows, columns, upstream) {
   } else {
     const wait = document.createElement("p");
     wait.className = "t2sMapTip";
-    wait.textContent = pageText("map.loading");
+    wait.textContent = fr ? "Chargement de la carte..." : "Loading the map...";
     root.append(wait);
     loadText2SqlWorldMap().then(draw, (error) => {
       log("map outline load error", error?.message || String(error));
@@ -5798,7 +5789,7 @@ function renderPlaceMap(container, rows, columns, upstream) {
     svg.setAttribute("viewBox", model.viewBox);
     svg.setAttribute("class", "t2sPlaceMapSvg");
     svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", pageText("map.places"));
+    svg.setAttribute("aria-label", fr ? "Carte des lieux" : "Map of the places");
     const land = document.createElementNS(T2S_SVG_NS, "path");
     land.setAttribute("class", "t2sMapLand");
     land.setAttribute("d", text2SqlWorldLand(world));
@@ -5807,7 +5798,7 @@ function renderPlaceMap(container, rows, columns, upstream) {
     const tip = document.createElement("p");
     tip.className = "t2sMapTip";
     tip.setAttribute("aria-live", "polite");
-    tip.textContent = pageText("map.places_tip");
+    tip.textContent = fr ? "Touchez un numéro pour ouvrir le lieu, survolez-le pour voir son nom." : "Tap a number to open the place, hover over it to see its name.";
     const list = document.createElement("ol");
     list.className = "t2sPlaceList";
     let selected = [];
@@ -5842,9 +5833,9 @@ function renderPlaceMap(container, rows, columns, upstream) {
       return button;
     };
     let zoomTo = () => {};
-    const zoomInButton = zoomButton("+", pageText("map.zoom_in"), () => zoomTo(text2SqlPlaceZoomStep(base, view, 1, current.points)));
-    const zoomOutButton = zoomButton("−", pageText("map.zoom_out"), () => zoomTo(text2SqlPlaceZoomStep(base, view, -1)));
-    const resetButton = zoomButton("↺", pageText("map.zoom_reset"), () => zoomTo(null));
+    const zoomInButton = zoomButton("+", fr ? "Zoomer" : "Zoom in", () => zoomTo(text2SqlPlaceZoomStep(base, view, 1, current.points)));
+    const zoomOutButton = zoomButton("−", fr ? "Dézoomer" : "Zoom out", () => zoomTo(text2SqlPlaceZoomStep(base, view, -1)));
+    const resetButton = zoomButton("↺", fr ? "Revenir à la vue d'ensemble" : "Back to the whole view", () => zoomTo(null));
     frame.append(zoomBar);
     const paintMarks = () => {
       current = text2SqlPlaceMapModel(upstream, lang, world, view);
@@ -6053,7 +6044,7 @@ function renderPlaceMap(container, rows, columns, upstream) {
     }
     // A table ignores the 1 px box of .srOnly, so it is wrapped in one. Every place, in row order.
     const facts = upstream.summary_facts.places;
-    const lines = model.marks.map((mark) => ({ index: mark.index, cells: [mark.label, mark.typeText, pageText("map.yes")] }))
+    const lines = model.marks.map((mark) => ({ index: mark.index, cells: [mark.label, mark.typeText, fr ? "oui" : "yes"] }))
       .concat((Array.isArray(facts.unlocated) ? facts.unlocated : []).map((u) => ({
         index: u.index,
         cells: [text2SqlPlaceLabel(u.label, lang), text2SqlPlaceTypeWord(u.type, lang), text2SqlPlaceReasonText(u.reason, lang)],
@@ -6063,7 +6054,7 @@ function renderPlaceMap(container, rows, columns, upstream) {
     hidden.className = "srOnly";
     const table = document.createElement("table");
     const head = document.createElement("tr");
-    [pageText("map.place"), pageText("sheet.type"), pageText("map.on_map")].forEach((text) => {
+    [fr ? "Lieu" : "Place", "Type", fr ? "Sur la carte" : "On the map"].forEach((text) => {
       const th = document.createElement("th");
       th.scope = "col";
       th.textContent = text;
@@ -6090,7 +6081,7 @@ function renderPlaceMap(container, rows, columns, upstream) {
   } else {
     const wait = document.createElement("p");
     wait.className = "t2sMapTip";
-    wait.textContent = pageText("map.loading");
+    wait.textContent = fr ? "Chargement de la carte..." : "Loading the map...";
     root.append(wait);
     loadText2SqlWorldMap().then(draw, (error) => {
       log("map outline load error", error?.message || String(error));
@@ -6240,7 +6231,7 @@ function renderScatter(container, rows, columns, upstream) {
   const caption = document.createElement("caption");
   caption.textContent = `${model.x.title} / ${model.y.title}`;
   const head = document.createElement("tr");
-  [pageText("results.title"), model.x.title, model.y.title].forEach((text) => {
+  [fr ? "Titre" : "Title", model.x.title, model.y.title].forEach((text) => {
     const th = document.createElement("th");
     th.scope = "col";
     th.textContent = text;
@@ -6407,7 +6398,7 @@ function renderChain(container, rows, columns, upstream) {
       if (card.anchor) {
         const start = document.createElement("span");
         start.className = "t2sChainBadge isAnchor";
-        start.textContent = pageText("chain.anchor");
+        start.textContent = fr ? "Point de départ" : "Starting point";
         badges.append(start);
       }
       const title = document.createElement("span");
@@ -6547,6 +6538,26 @@ const T2S_SWITCHABLE_REPRESENTATIONS = [
 // remembered chip choice from an earlier list never replaces them; a chip on this result still does.
 const T2S_ANSWER_REPRESENTATIONS = ["fact-card", "verdict"];
 const T2S_GRID_REPRESENTATIONS = ["card-grid", "value-cards"];
+const T2S_REPRESENTATION_LABELS = {
+  "card-grid": ["Posters", "Affiches"],
+  "value-cards": ["Values", "Valeurs"],
+  "ranked-bars": ["Ranking", "Classement"],
+  table: ["Table", "Tableau"],
+  timeline: ["Timeline", "Frise"],
+  "sequence-strip": ["In order", "Dans l'ordre"],
+  "trend-columns": ["Columns", "Colonnes"],
+  "compare-cards": ["Side by side", "Côte à côte"],
+  "fact-card": ["Fact", "Fait"],
+  verdict: ["Yes / No", "Oui / Non"],
+  histogram: ["Histogram", "Histogramme"],
+  "share-bar": ["Shares", "Parts"],
+  "flag-list": ["Flags", "Drapeaux"],
+  scatter: ["Scatter", "Nuage de points"],
+  map: ["Map", "Carte"],
+  hierarchy: ["Groups", "Groupes"],
+  chain: ["Lineage", "Filiation"],
+  "cover-flow": ["Cover flow", "Défilement"],
+};
 // Column names the summary line and the value cards name in words. Anything else falls back to
 // prettyLabel() of the column name, in lower case.
 const T2S_METRIC_LABELS = {
@@ -6651,7 +6662,11 @@ function resolveText2SqlRepresentation(upstream, preferred = t2sPreferredReprese
 }
 
 function text2SqlRepresentationLabel(rep, lang) {
-  return findText("en", `views.${rep}`) ? resultText(lang, `views.${rep}`) : prettyLabel(rep);
+  const entry = T2S_REPRESENTATION_LABELS[rep];
+  if (!entry) {
+    return prettyLabel(rep);
+  }
+  return t2sLang(lang) === "fr" ? entry[1] : entry[0];
 }
 
 function text2SqlMetricLabel(name, lang) {
@@ -6662,12 +6677,24 @@ function text2SqlMetricLabel(name, lang) {
   return prettyLabel(name).toLowerCase();
 }
 
+// A column of the SQL as a heading. The names the query makes up have no French: they stay as they are.
+const T2S_COLUMNS_FR = {
+  MOVIE_TITLE: "Film", SERIE_TITLE: "Série", EPISODE_TITLE: "Épisode", SEASON_TITLE: "Saison", CONTENT_TITLE: "Titre", TITLE: "Titre",
+  ORIGINAL_TITLE: "Titre original", PERSON_NAME: "Nom", COMPANY_NAME: "Société", NETWORK_NAME: "Chaîne", GENRE_NAME: "Genre",
+  COLLECTION_NAME: "Collection", TOPIC_NAME: "Thème", LIST_NAME: "Liste", MOVEMENT_NAME: "Mouvement", AWARD_NAME: "Récompense",
+  NOMINATION_NAME: "Nomination", LOCATION_NAME: "Lieu", LOCATION_TYPE: "Type de lieu", GROUP_NAME: "Groupe", OCCUPATION_NAME: "Profession",
+  CAST_CHARACTER: "Personnage", CREW_JOB: "Fonction", CREW_DEPARTMENT: "Département", CONTENT_TYPE: "Type", GENDER: "Genre",
+  RELEASE_YEAR: "Année de sortie", FIRST_AIR_YEAR: "Année de diffusion", AIR_YEAR: "Année de diffusion", YEAR: "Année", DECADE: "Décennie",
+  DAT_AIR: "Diffusion", BIRTHDAY: "Naissance", DEATHDAY: "Décès", SEASON_NUMBER: "Saison", EPISODE_NUMBER: "Épisode",
+  EPISODE_COUNT: "Nombre d'épisodes", PERSON_COUNT: "Nombre de personnes", AWARD_COUNT: "Nombre de récompenses", COUNT: "Nombre",
+  TOTAL: "Total", TOTAL_COUNT: "Total", TOTAL_REVENUE: "Recettes totales", TOTAL_BUDGET: "Budget total", AVERAGE_RATING: "Note moyenne",
+  ORIGINAL_LANGUAGE: "Langue d'origine", COUNTRY_OF_BIRTH: "Pays de naissance", ORIGIN_COUNTRY: "Pays d'origine",
+};
 
-// A column of the SQL as a heading. The names the query makes up are in no file: they stay as they are.
 function columnLabel(name) {
-  const key = String(name || "").toLowerCase();
-  const text = knownText(`columns.${key}`) ?? (t2sLang() === "fr" && T2S_METRIC_LABELS[key.toUpperCase()]?.[1]);
-  return text ? capitalizeFirst(text) : prettyLabel(name);
+  const key = String(name || "").toUpperCase();
+  const french = t2sLang() === "fr" && (T2S_COLUMNS_FR[key] || T2S_METRIC_LABELS[key]?.[1]);
+  return french ? capitalizeFirst(french) : prettyLabel(name);
 }
 
 function capitalizeFirst(text) {
@@ -7336,15 +7363,16 @@ function text2SqlCompareModel(rows, columns, facts) {
 
 // The pill on a winning card: what it won by, gender-neutral in French.
 function text2SqlCompareMarkText(extreme, lang) {
+  const fr = t2sLang(lang) === "fr";
   switch (String(extreme || "")) {
     case "min":
-      return resultText(lang, "results.mark_min");
+      return fr ? "Minimum" : "Lowest";
     case "earliest":
-      return resultText(lang, "results.mark_earliest");
+      return fr ? "En premier" : "First";
     case "latest":
-      return resultText(lang, "results.mark_latest");
+      return fr ? "En dernier" : "Last";
     default:
-      return resultText(lang, "results.mark_max");
+      return fr ? "En tête" : "Top";
   }
 }
 
@@ -8437,8 +8465,8 @@ function text2SqlMapModel(upstream, lang, world) {
     legend: steps.map((st, i) => ({ text: text2SqlMapStepText(st), tone: text2SqlMapTone(i, steps.length) })),
     legendTitle: steps.length ? capitalizeFirst(text2SqlMetricLabel(valueColumn, lang)) : "",
     hint: withValues
-      ? resultText(lang, "map.count_tip")
-      : resultText(lang, "map.name_tip"),
+      ? (fr ? "Touchez ou survolez un pays pour voir son nombre." : "Tap or hover over a country to see its count.")
+      : (fr ? "Touchez ou survolez un pays pour voir son nom." : "Tap or hover over a country to see its name."),
     offText,
   };
 }
@@ -8450,13 +8478,23 @@ function text2SqlMapModel(upstream, lang, world) {
 // an area for a country or a region) are the API's: never re-read from the rows. The outline's
 // own `projection` (Equal Earth, as tools/build-world-map.py) places a latitude and a longitude on
 // it; the frame is cut around the marks.
+const T2S_PLACE_TYPE_WORDS = {
+  city: ["City", "Ville"],
+  region: ["Region", "Région"],
+  country: ["Country", "Pays"],
+  structure: ["Site", "Site"],
+  nature: ["Natural site", "Site naturel"],
+  island: ["Island", "Île"],
+  fiction: ["Fictional place", "Lieu fictif"],
+};
 const T2S_PLACE_REASONS = {
   fiction: ["a fictional place", "lieu fictif"],
   "no-coordinates": ["no coordinates", "sans coordonnées"],
 };
 
 function text2SqlPlaceTypeWord(type, lang) {
-  return findText("en", `types.${type}`) ? resultText(lang, `types.${type}`) : resultText(lang, "map.place");
+  const words = T2S_PLACE_TYPE_WORDS[String(type || "")] || ["Place", "Lieu"];
+  return t2sLang(lang) === "fr" ? words[1] : words[0];
 }
 
 function text2SqlPlaceReasonText(reason, lang) {
@@ -9179,6 +9217,11 @@ function text2SqlHierarchySummary(upstream, { lang = "", spoken = false, hasMore
 // tools/check-result-representations.mjs with the p3e-* fixtures; the same cards, links and
 // sentence as t2s-front (f_t2srep_chain_model(), f_t2srep_caption_chain()). The nodes, edges,
 // generations and anchor are the API's (summary_facts.chain), never recomputed from the rows.
+const T2S_CHAIN_BADGES = {
+  movie: ["Film", "Film"], serie: ["Series", "Série"], literary: ["Book", "Livre"], comic: ["Comic", "BD"],
+  stage: ["Play", "Pièce"], game: ["Game", "Jeu"], folklore: ["Tale", "Conte"], screen: ["Film", "Film"],
+  other: ["Work", "Œuvre"],
+};
 const T2S_CHAIN_VERBS = {
   en: { remake: "remakes", adaptation: "is adapted from", based_on: "is based on" },
   fr: { remake: "est un remake", adaptation: "est une adaptation", based_on: "s'inspire" },
@@ -9247,8 +9290,8 @@ function text2SqlChainModel(upstream, lang) {
   const card = (index) => {
     const n = nodes[index] || {};
     const type = String(n.type || "");
-    const badgeKey = type === "source_work" ? n.source_type : type;
-    const badge = resultText(lang, findText("en", `chain.${badgeKey}`) ? `chain.${badgeKey}` : "chain.other");
+    const badgeKey = type === "source_work" ? (T2S_CHAIN_BADGES[n.source_type] ? n.source_type : "other") : type;
+    const badge = (T2S_CHAIN_BADGES[badgeKey] || T2S_CHAIN_BADGES.other)[fr ? 1 : 0];
     let record;
     if (type === "movie") {
       record = pick([["ID_MOVIE", n.id], ["MOVIE_TITLE", n.title], ["POSTER_PATH", n.poster_path]]);
@@ -9540,7 +9583,7 @@ function buildText2SqlChips(chips, active) {
   const bar = document.createElement("div");
   bar.className = "t2sViewChips";
   bar.setAttribute("role", "group");
-  bar.setAttribute("aria-label", pageText("results.show_as"));
+  bar.setAttribute("aria-label", uiText("Show as", "Afficher en"));
   chips.forEach((rep) => {
     const chip = document.createElement("button");
     chip.type = "button";
@@ -9604,7 +9647,7 @@ function renderCoverFlow(container, view) {
   stage.className = "t2sCoverFlowStage";
   stage.tabIndex = 0;
   stage.setAttribute("role", "region");
-  stage.setAttribute("aria-roledescription", pageText("results.carousel"));
+  stage.setAttribute("aria-roledescription", fr ? "carrousel" : "carousel");
   stage.setAttribute("aria-label", text2SqlViewSummaryLine(view) || text2SqlRepresentationLabel("cover-flow", view.lang));
   const track = document.createElement("div");
   track.className = "t2sCoverFlowTrack";
@@ -9655,8 +9698,8 @@ function renderCoverFlow(container, view) {
     button.title = label;
     return button;
   };
-  const prev = navButton("isPrev", "\u2190", pageText("results.previous"));
-  const next = navButton("isNext", "\u2192", pageText("results.next"));
+  const prev = navButton("isPrev", "\u2190", fr ? "Précédent" : "Previous");
+  const next = navButton("isNext", "\u2192", fr ? "Suivant" : "Next");
   const counter = document.createElement("span");
   counter.className = "t2sCoverFlowCount";
   counter.setAttribute("aria-live", "polite");
@@ -9883,53 +9926,113 @@ function isSourceWorkRecord(record) {
     !["movie", "serie", "season", "episode"].includes(type);
 }
 
+// TMDb's departments, which the database holds in English only.
+const DEPARTMENTS_FR = {
+  Acting: "Interprétation", Directing: "Réalisation", Writing: "Scénario", Production: "Production", Camera: "Image",
+  Editing: "Montage", Sound: "Son", Art: "Décors", "Costume & Make-Up": "Costumes et maquillage",
+  "Visual Effects": "Effets visuels", Lighting: "Éclairage", Crew: "Équipe technique", Creator: "Création",
+};
 
 // A credit may join several of them: "Creator, Production".
-// TMDb's departments and jobs, which the database holds in English only: the usual ones are in
-// app/lang, under their English name in lower case; the rarer ones stay in English. A credit may join
-// several of them: "Creator, Production".
-function creditLabel(text, keyOf) {
-  return uniqueNonEmpty(String(text || "").split(",")
-    .map((part) => knownText(keyOf(part.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_"))) ?? part)).join(", ");
+function creditLabel(text, french) {
+  const clean = String(text || "").trim();
+  return uiText(clean, uniqueNonEmpty(clean.split(",").map((part) => french[part.trim()] || part)).join(", "));
 }
 
 // What TMDb adds to a role, in English only: "Murphy (voice) (uncredited)", "Self (archive footage)".
 function roleLabel(role) {
-  return String(role || "").replace(/\(uncredited\)/gi, pageText("credits.uncredited")).replace(/\(voice\)/gi, pageText("credits.voice"))
-    .replace(/\(archive footage\)/gi, pageText("credits.archive_footage")).replace(/\bSelf\b/g, pageText("credits.self"));
+  const text = String(role || "");
+  return uiText(text, text.replace(/\(uncredited\)/gi, "(non crédité)").replace(/\(voice\)/gi, "(voix)")
+    .replace(/\(archive footage\)/gi, "(images d'archives)").replace(/\bSelf\b/g, "Son propre rôle"));
 }
 
 function departmentLabel(department) {
-  return creditLabel(department, (name) => `departments.${name}`);
+  return creditLabel(department, DEPARTMENTS_FR);
 }
 
+// The usual TMDb jobs, in English only in the database; the rarer ones stay in English.
+const JOBS_FR = {
+  "Director": "Réalisation", "Co-Director": "Coréalisation", "Assistant Director": "Assistance à la réalisation",
+  "First Assistant Director": "Premier assistant réalisateur", "Second Assistant Director": "Second assistant réalisateur", "Second Unit Director": "Réalisation de la seconde équipe",
+  "Script Supervisor": "Scripte", "Screenplay": "Scénario", "Writer": "Scénario",
+  "Co-Writer": "Coscénario", "Story": "Histoire", "Novel": "Roman",
+  "Book": "Livre", "Author": "Auteur", "Characters": "Personnages",
+  "Original Story": "Histoire originale", "Dialogue": "Dialogues", "Adaptation": "Adaptation",
+  "Teleplay": "Scénario", "Short Story": "Nouvelle", "Comic Book": "Bande dessinée",
+  "Theatre Play": "Pièce de théâtre", "Story Editor": "Direction d'écriture", "Staff Writer": "Scénariste de l'équipe",
+  "Creator": "Création", "Producer": "Production", "Executive Producer": "Production exécutive",
+  "Co-Executive Producer": "Coproduction exécutive", "Co-Producer": "Coproduction", "Associate Producer": "Production associée",
+  "Line Producer": "Direction de production", "Supervising Producer": "Supervision de la production", "Consulting Producer": "Conseil à la production",
+  "Production Manager": "Régie générale", "Unit Production Manager": "Direction de production", "Casting": "Distribution des rôles",
+  "Director of Photography": "Direction de la photographie", "Cinematography": "Photographie", "Camera Operator": "Cadrage",
+  "Steadicam Operator": "Opérateur Steadicam", "Still Photographer": "Photographe de plateau", "Editor": "Montage",
+  "Assistant Editor": "Assistance au montage", "Original Music Composer": "Musique originale", "Music": "Musique",
+  "Composer": "Composition", "Main Title Theme Composer": "Thème du générique", "Music Supervisor": "Supervision musicale",
+  "Music Editor": "Montage musique", "Sound": "Son", "Sound Designer": "Conception sonore",
+  "Sound Editor": "Montage son", "Supervising Sound Editor": "Supervision du montage son", "Sound Mixer": "Mixage son",
+  "Sound Re-Recording Mixer": "Mixage", "Production Sound Mixer": "Prise de son", "Boom Operator": "Perche",
+  "Foley Artist": "Bruitage", "Production Design": "Conception des décors", "Art Direction": "Direction artistique",
+  "Set Decoration": "Décoration", "Property Master": "Accessoires", "Costume Design": "Création des costumes",
+  "Costume Designer": "Création des costumes", "Costume Supervisor": "Supervision des costumes", "Makeup Artist": "Maquillage",
+  "Makeup Department Head": "Direction du maquillage", "Key Makeup Artist": "Chef maquilleur", "Hairstylist": "Coiffure",
+  "Hair Department Head": "Direction de la coiffure", "Key Hair Stylist": "Chef coiffeur", "Visual Effects Supervisor": "Supervision des effets visuels",
+  "Visual Effects Producer": "Production des effets visuels", "Visual Effects": "Effets visuels", "Special Effects": "Effets spéciaux",
+  "Special Effects Supervisor": "Supervision des effets spéciaux", "Animation": "Animation", "Animation Director": "Direction de l'animation",
+  "Storyboard Artist": "Storyboard", "Stunts": "Cascades", "Stunt Coordinator": "Coordination des cascades",
+  "Stunt Double": "Doublure cascades", "Choreographer": "Chorégraphie", "Gaffer": "Chef électricien",
+  "Key Grip": "Chef machiniste", "Colorist": "Étalonnage", "Thanks": "Remerciements",
+"Narrator": "Narration",
+  "Conductor": "Direction d'orchestre", "Musician": "Musicien", "Additional Music": "Musique additionnelle",
+  "Production Designer": "Conception des décors", "Stand In": "Doublure lumière", "Sound Recordist": "Prise de son",
+  "Assistant Sound Editor": "Assistance au montage son", "Additional Editor": "Montage additionnel", "Additional Camera": "Image additionnelle",
+  "Assistant Camera": "Assistance image", "Second Unit Director of Photography": "Photographie de la seconde équipe",
+  "Post Production Consulting": "Conseil en postproduction",
+};
 
 function jobLabel(job) {
-  return creditLabel(job, (name) => `jobs.${name}`);
+  return creditLabel(job, JOBS_FR);
 }
 
+// French or English wording, in the language of the screen.
+function uiText(en, fr) {
+  return normalizeUiLanguage(activeUiLanguage) === "fr" ? fr : en;
+}
 
+const SOURCE_WORK_FORM_LABELS = {
+  manga: ["Manga", "Manga"],
+  light_novel: ["Light novel", "Light novel"],
+  play: ["Play", "Pièce de théâtre"],
+  musical: ["Musical", "Comédie musicale"],
+};
+const SOURCE_WORK_TYPE_LABELS = {
+  literary: ["Book", "Livre"],
+  comic: ["Comic", "Bande dessinée"],
+  stage: ["Stage work", "Œuvre scénique"],
+  game: ["Game", "Jeu"],
+  screen: ["Film or series", "Film ou série"],
+  folklore: ["Folk tale", "Conte"],
+  // 'other' (a character, a franchise...) says nothing worth a line under the name.
+  other: ["", ""],
+};
 
 // The form refines the type (a manga is a comic), so it wins when present. A screen source
 // that is a catalogue film or series says which of the two it is.
 function sourceWorkKindLabel(record) {
   const form = String(record?.SOURCE_WORK_FORM || "").trim().toLowerCase();
   const type = String(record?.SOURCE_WORK_TYPE || "").trim().toLowerCase();
-  const formText = form && knownText(`source_works.form_${form}`);
-  if (formText) {
-    return formText;
+  if (SOURCE_WORK_FORM_LABELS[form]) {
+    return uiText(...SOURCE_WORK_FORM_LABELS[form]);
   }
   if (type === "screen" && record?.ID_MOVIE) {
-    return pageText("source_works.film");
+    return uiText("Film", "Film");
   }
   if (type === "screen" && record?.ID_SERIE) {
-    return pageText("source_works.tv_series");
+    return uiText("TV series", "Série");
   }
-  // 'other' (a character, a franchise...) says nothing worth a line under the name.
-  if (type === "other") {
-    return "";
+  if (SOURCE_WORK_TYPE_LABELS[type]) {
+    return uiText(...SOURCE_WORK_TYPE_LABELS[type]);
   }
-  return knownText(`source_works.type_${type}`) ?? (form || type ? prettyLabel(form || type) : "");
+  return form || type ? prettyLabel(form || type) : "";
 }
 
 // Wikidata dates the Odyssey and the Iliad before year 0, so the year can be negative.
@@ -9938,7 +10041,7 @@ function sourceWorkYear(record) {
   if (!Number.isFinite(year) || year === 0) {
     return "";
   }
-  return year < 0 ? pageText("sheet.year_bc", { year: -year }) : String(year);
+  return year < 0 ? uiText(`${-year} BC`, `${-year} av. J.-C.`) : String(year);
 }
 
 function sourceWorkSubtitle(record) {
@@ -11552,8 +11655,8 @@ function appendWikipediaMentionRails(parent, record) {
   const backward = wikipediaMentionItems(record, "mentioned_in")
     .slice()
     .sort((a, b) => (Number(b.POPULARITY) || 0) - (Number(a.POPULARITY) || 0));
-  appendVisualRail(parent, pageText("sheet.wikipedia_cites"), forward, { kind: "poster" });
-  appendVisualRail(parent, pageText("sheet.wikipedia_cited_in"), backward, { kind: "poster" });
+  appendVisualRail(parent, uiText("In the Wikipedia article", "Cités dans l'article Wikipédia"), forward, { kind: "poster" });
+  appendVisualRail(parent, uiText("Mentioned in their Wikipedia articles", "Cité dans leurs articles Wikipédia"), backward, { kind: "poster" });
 }
 
 // VOICE-AGENT-230. One order for the movie and series sheets, from the work itself outwards,
@@ -11578,11 +11681,11 @@ function appendTitleSheetRails(body, record, { castCredits, crewCredits, seasons
   // The reverse of "Based on": when this film / series is itself a source work, the works adapted
   // from it (API adapted_movies / adapted_series on /movies/{id} & /series/{id}). The same
   // two rails the source-work sheet carries, now on the title sheet the "Based on" link opens.
-  appendVisualRail(body, pageText("source_works.movies"), record.adapted_movies, {
+  appendVisualRail(body, uiText("Movies adapted from this work", "Films adaptés de cette œuvre"), record.adapted_movies, {
     kind: "poster",
     collectionName: "adapted_movies",
   });
-  appendVisualRail(body, pageText("source_works.tv_shows"), record.adapted_series, {
+  appendVisualRail(body, uiText("TV shows adapted from this work", "Séries TV adaptées de cette œuvre"), record.adapted_series, {
     kind: "poster",
     collectionName: "adapted_series",
   });
@@ -11599,7 +11702,7 @@ function appendTitleSheetRails(body, record, { castCredits, crewCredits, seasons
   appendVisualRail(body, pageText("sheet.recommended"), record.recommendations, { kind: "poster", collectionName: "recommendations" });
   // The movies sharing the most topics with this one (computed daily from the topics of both
   // films, sequels of the same saga left out). Movies only: a series record has no `like`.
-  appendVisualRail(body, pageText("sheet.same_topics"), record.like, { kind: "poster", collectionName: "like" });
+  appendVisualRail(body, uiText("Same topics", "Mêmes thèmes"), record.like, { kind: "poster", collectionName: "like" });
   logRecoCardsShown(record);
   appendMixedVisualSections(body, record, { skip: TITLE_SHEET_PLACED_RAILS });
 }
@@ -11613,12 +11716,12 @@ function appendLocationRoleRails(parent, record) {
   // after the series ones. 440 places are cited by episodes only, so without them their sheet
   // had no rail at all. Bilingual from the start; VOICE-AGENT-231 does the four titles above.
   const rails = [
-    ["movies", "filming", pageText("sheet.movies_filmed_here")],
-    ["movies", "narrative", pageText("sheet.movies_set_here")],
-    ["series", "filming", pageText("sheet.tv_shows_filmed_here")],
-    ["series", "narrative", pageText("sheet.tv_shows_set_here")],
-    ["episodes", "filming", pageText("sheet.episodes_filmed_here")],
-    ["episodes", "narrative", pageText("sheet.episodes_set_here")],
+    ["movies", "filming", uiText("Movies filmed here", "Films tournés ici")],
+    ["movies", "narrative", uiText("Movies set here", "Films qui s'y déroulent")],
+    ["series", "filming", uiText("TV shows filmed here", "Séries TV tournées ici")],
+    ["series", "narrative", uiText("TV shows set here", "Séries TV qui s'y déroulent")],
+    ["episodes", "filming", uiText("Episodes filmed here", "Épisodes tournés ici")],
+    ["episodes", "narrative", uiText("Episodes set here", "Épisodes qui s'y déroulent")],
   ];
   rails.forEach(([collectionName, role, title]) => {
     const rows = collectionName === "episodes" ? locationEpisodeRailItems(record.episodes) : record[collectionName];
@@ -11666,7 +11769,7 @@ function appendBasedOnRail(parent, record) {
   if (!items.length) {
     return false;
   }
-  return appendVisualRail(parent, pageText("source_works.based_on"), items, {
+  return appendVisualRail(parent, uiText("Based on", "D'après"), items, {
     kind: "poster",
     collectionName: "based_on",
   });
@@ -11680,8 +11783,8 @@ function appendBasedOnRail(parent, record) {
 // whose half of page 1 came back empty while later pages may still fill it.
 function appendTitleLocationRails(parent, record) {
   const rails = [
-    ["narrative", pageText("sheet.set_in")],
-    ["filming", pageText("sheet.filmed_in")],
+    ["narrative", uiText("Set in", "Lieux de l'histoire")],
+    ["filming", uiText("Filmed in", "Lieux de tournage")],
   ];
   rails.forEach(([role, title]) => {
     appendVisualRail(parent, title, locationRoleItems(record?.locations, role), {
@@ -11698,11 +11801,11 @@ function appendTitleLocationRails(parent, record) {
 // like the person credits (collection=movies / collection=series).
 function appendSourceWorkSheet(body, metrics, record) {
   appendMetric(metrics, pageText("sheet.type"), sourceWorkKindLabel(record));
-  appendMetric(metrics, pageText("sheet.year"), sourceWorkYear(record));
-  appendMetric(metrics, pageText("sheet.movies"), record.MOVIE_COUNT);
-  appendMetric(metrics, pageText("sheet.series"), record.SERIE_COUNT);
+  appendMetric(metrics, uiText("Year", "Année"), sourceWorkYear(record));
+  appendMetric(metrics, uiText("Movies", "Films"), record.MOVIE_COUNT);
+  appendMetric(metrics, uiText("Series", "Séries"), record.SERIE_COUNT);
   appendMetric(metrics, "IMDb", formatRating(record.IMDB_RATING || record.IMDB_RATING_WEIGHTED));
-  appendMetric(metrics, pageText("sheet.popularity"), formatRating(record.POPULARITY));
+  appendMetric(metrics, uiText("Popularity", "Popularité"), formatRating(record.POPULARITY));
   if (metrics.children.length) {
     body.append(metrics);
   }
@@ -11711,16 +11814,16 @@ function appendSourceWorkSheet(body, metrics, record) {
     const isSerie = String(source.ENTITY_TYPE || "").toLowerCase() === "serie" || (!source.ID_MOVIE && source.ID_SERIE);
     appendVisualRail(
       body,
-      isSerie ? pageText("source_works.original_series") : pageText("source_works.original_film"),
+      isSerie ? uiText("The original series", "La série d'origine") : uiText("The original film", "Le film d'origine"),
       [source],
       { kind: "poster" }
     );
   }
-  appendVisualRail(body, pageText("source_works.movies_from_it"), record.movies, {
+  appendVisualRail(body, uiText("Movies adapted from it", "Films adaptés de cette œuvre"), record.movies, {
     kind: "poster",
     collectionName: "movies",
   });
-  appendVisualRail(body, pageText("source_works.tv_shows_from_it"), record.series, {
+  appendVisualRail(body, uiText("TV shows adapted from it", "Séries adaptées de cette œuvre"), record.series, {
     kind: "poster",
     collectionName: "series",
   });
@@ -11737,6 +11840,14 @@ function appendSourceWorkSheet(body, metrics, record) {
 // they are used; a person or group sheet lists the songs Wikidata says they perform, then the
 // movies and series that use them as poster rails. A song has no picture, so the songs
 // themselves are chips, not a rail.
+const SONG_USAGE_LABELS = {
+  theme: ["Theme song", "Générique"],
+  original: ["Written for it", "Écrite pour l'œuvre"],
+  end_credits: ["End credits", "Générique de fin"],
+  performed_on_screen: ["Performed on screen", "Chantée à l'écran"],
+  featured: ["Featured", "Entendue"],
+  soundtrack_album: ["Soundtrack album", "Album de la BO"],
+};
 
 function songChipText(song, mode) {
   const bits = [String(song?.SONG_TITLE || "").trim()];
@@ -11745,14 +11856,14 @@ function songChipText(song, mode) {
   }
   if (mode === "work") {
     if (song.PERFORMER) { bits.push(String(song.PERFORMER).trim()); }
-    const usage = knownText(`songs.${song.USAGE_CODE}`);
-    if (usage) { bits.push(usage); }
+    const usage = SONG_USAGE_LABELS[song.USAGE_CODE];
+    if (usage) { bits.push(uiText(usage[0], usage[1])); }
   } else {
     if (song.SONG_YEAR) { bits.push(String(song.SONG_YEAR)); }
     const movies = Number(song.MOVIE_COUNT) || 0;
     const series = Number(song.SERIE_COUNT) || 0;
-    if (movies) { bits.push(countText("movie", movies)); }
-    if (series) { bits.push(pageText(series === 1 ? "sheet.one_series" : "sheet.many_series", { count: series })); }
+    if (movies) { bits.push(uiText(`${movies} ${movies > 1 ? "movies" : "movie"}`, `${movies} film${movies > 1 ? "s" : ""}`)); }
+    if (series) { bits.push(uiText(`${series} series`, `${series} série${series > 1 ? "s" : ""}`)); }
   }
   return bits.join(" · ");
 }
@@ -11761,25 +11872,25 @@ function appendSongList(parent, songs, mode) {
   if (!Array.isArray(songs) || !songs.length) {
     return;
   }
-  appendList(parent, pageText("songs.title"), songs.map((song) => songChipText(song, mode)));
+  appendList(parent, uiText("Songs", "Chansons"), songs.map((song) => songChipText(song, mode)));
 }
 
 function appendPerformerSongRails(body, record) {
   appendSongList(body, record.songs, "performer");
-  appendVisualRail(body, pageText("songs.movies"), record.song_movies, {
+  appendVisualRail(body, uiText("Movies using these songs", "Films utilisant ces chansons"), record.song_movies, {
     kind: "poster",
     collectionName: "song_movies",
   });
-  appendVisualRail(body, pageText("songs.tv_shows"), record.song_series, {
+  appendVisualRail(body, uiText("TV shows using these songs", "Séries utilisant ces chansons"), record.song_series, {
     kind: "poster",
     collectionName: "song_series",
   });
 }
 
 function appendGroupSheet(body, record) {
-  appendVisualRail(body, pageText("sheet.members"), record.persons, { kind: "profile", collectionName: "persons" });
-  appendVisualRail(body, pageText("sheet.movies"), record.movies, { kind: "poster", collectionName: "movies" });
-  appendVisualRail(body, pageText("sheet.tv_shows"), record.series, { kind: "poster", collectionName: "series" });
+  appendVisualRail(body, uiText("Members", "Membres"), record.persons, { kind: "profile", collectionName: "persons" });
+  appendVisualRail(body, uiText("Movies", "Films"), record.movies, { kind: "poster", collectionName: "movies" });
+  appendVisualRail(body, uiText("TV shows", "Séries"), record.series, { kind: "poster", collectionName: "series" });
   appendPerformerSongRails(body, record);
   appendMixedVisualSections(body, record, { skip: ["movies", "series", "persons"] });
 }
@@ -11809,9 +11920,9 @@ function groupMemberBadgeText(item) {
   }
   const total = groupMemberTotal();
   if (total >= count) {
-    return pageText("sheet.count_of", { count, total });
+    return uiText(`${count} of ${total}`, `${count} sur ${total}`);
   }
-  return countText("member", count);
+  return count === 1 ? uiText("1 member", "1 membre") : uiText(`${count} members`, `${count} membres`);
 }
 
 function appendGroupWorkBadges(media, item) {
@@ -11834,7 +11945,7 @@ function appendGroupWorkBadges(media, item) {
     const mark = document.createElement("span");
     mark.className = "groupCreditedMark";
     mark.textContent = "★";
-    const label = pageText("credits.as_group");
+    const label = uiText("Credited as the group", "Crédité au nom du groupe");
     mark.title = label;
     mark.setAttribute("aria-label", label);
     media.append(mark);
@@ -12178,7 +12289,7 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     if (metrics.children.length) {
       body.append(metrics);
     }
-    appendVisualRail(body, pageText("sheet.its_series"), record.series ? [record.series] : [], { kind: "poster" });
+    appendVisualRail(body, uiText("Series", "Série"), record.series ? [record.series] : [], { kind: "poster" });
     appendVisualRail(body, pageText("sheet.season"), record.season ? [{ ...record.season, ID_SERIE: record.ID_SERIE }] : [], { kind: "poster" });
     // VOICE-AGENT-141: the sibling episodes of this season, mirroring the seasons rail a
     // season sheet got in -140. Placed right after Season so the page keeps reading as a
@@ -12223,7 +12334,7 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     if (metrics.children.length) {
       body.append(metrics);
     }
-    appendVisualRail(body, pageText("sheet.its_series"), record.series ? [record.series] : [], { kind: "poster" });
+    appendVisualRail(body, uiText("Series", "Série"), record.series ? [record.series] : [], { kind: "poster" });
     // VOICE-AGENT-140: the sibling seasons, the pendant of the collection rail on a film.
     // Placed between Series and Episodes so the page reads as a descent: the show, its
     // seasons, this season's episodes. Reuses the "seasons" collection name, so it inherits
@@ -12324,7 +12435,7 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     appendChipStrip(body, pageText("sheet.also_known_as"), splitList(record.ALSO_KNOWN_AS ?? record.ALIASES, 10));
     // Wikidata occupations (P106), as the API orders them: preferred rank first, then the most
     // common. The name is already in the interface language, English where Wikidata has no French label.
-    appendChipStrip(body, pageText("sheet.occupations"), (record.occupations || []).map((occupation) => occupation && ({ text: occupation.OCCUPATION_NAME, record: occupation })));
+    appendChipStrip(body, uiText("Occupations", "Professions"), (record.occupations || []).map((occupation) => occupation && ({ text: occupation.OCCUPATION_NAME, record: occupation })));
     const knownForActing = String(record.KNOWN_FOR_DEPARTMENT || "").toLowerCase() === "acting";
     const movieCrewCredits = dedupeCrewCredits(record.movie_crew);
     const seriesCrewCredits = dedupeCrewCredits(record.series_crew);
@@ -12362,9 +12473,9 @@ function renderSingleDetail(container, record, { loading = false, error = "" } =
     appendMetric(metrics, pageText("sheet.movies"), firstValue(record.MOVIE_COUNT, record.MOVIE_WORK_COUNT));  // MOVIE_WORK_COUNT: group (VOICE-AGENT-225)
     appendMetric(metrics, pageText("sheet.series"), firstValue(record.SERIE_COUNT, record.SERIE_WORK_COUNT));
     if (record.ID_LOCATION) {
-      appendMetric(metrics, pageText("sheet.episodes"), record.EPISODE_COUNT); // VOICE-AGENT-232
+      appendMetric(metrics, uiText("Episodes", "Épisodes"), record.EPISODE_COUNT); // VOICE-AGENT-232
     }
-    appendMetric(metrics, record.ID_GROUP ? pageText("sheet.members") : pageText("sheet.persons"), record.PERSON_COUNT);
+    appendMetric(metrics, record.ID_GROUP ? uiText("Members", "Membres") : uiText("Persons", "Personnes"), record.PERSON_COUNT);
     appendMetric(metrics, "IMDb", formatRating(record.IMDB_RATING || record.IMDB_RATING_WEIGHTED));
     appendMetric(metrics, pageText("sheet.popularity"), formatRating(record.POPULARITY));           // company/collection/topic/list/movement/technical/group
     appendMetric(metrics, pageText("sheet.country"), countryFlag(record.ORIGIN_COUNTRY));            // company/network
@@ -12445,7 +12556,7 @@ async function renderSingleRecordResult(parent, record) {
 // on the sheet and say the page is not available yet, instead of a raw JSON error.
 function detailFetchErrorText(toolName, message) {
   if (toolName === "get_source_work_detail" && /upstream_status"?\s*:\s*404/.test(String(message || ""))) {
-    return pageText("source_works.no_page");
+    return uiText("This source work page is not available yet.", "La fiche de cette œuvre n'est pas encore disponible.");
   }
   return pageText("sheet.fetch_failed", { error: message });
 }
@@ -12970,16 +13081,16 @@ function refreshPaginationControls() {
     loadMoreButton.hidden = true;
     resultsEnd.hidden = loadedCardCount() === 0;
     resultsEnd.textContent = loadedCardCount()
-      ? pageText("results.no_more", { count: loadedCardCount() })
+      ? uiText(`No more results (${loadedCardCount()} retrieved)`, `Fin des résultats (${loadedCardCount()} affichés)`)
       : "";
     return;
   }
 
   resultsEnd.hidden = true;
   resultsLoader.hidden = !loadingMore;
-  resultsLoader.textContent = pageText("results.loading_more", { count: loadedCardCount() });
+  resultsLoader.textContent = uiText(`Loading more (${loadedCardCount()} retrieved)`, `Chargement de la suite (${loadedCardCount()} affichés)`);
   loadMoreButton.hidden = loadingMore || autoPagesLoaded < maxAutoPages;
-  loadMoreButton.textContent = pageText("results.load_more", { count: loadedCardCount() });
+  loadMoreButton.textContent = uiText(`Load more (${loadedCardCount()} retrieved)`, `Afficher la suite (${loadedCardCount()} affichés)`);
 }
 
 async function loadNextPage({ isAuto = false } = {}) {
@@ -21236,7 +21347,7 @@ function renderLaunchShowcase(categories, uiLanguage, { animate = false } = {}) 
 
   const heading = document.createElement("p");
   heading.className = "showcaseHeading";
-  heading.textContent = pageText("results.try_asking");
+  heading.textContent = activeUiLanguage === "fr" ? "Essayez de demander…" : "Try asking…";
 
   const viewport = document.createElement("div");
   viewport.className = "showcaseViewport";
