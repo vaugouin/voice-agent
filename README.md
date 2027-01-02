@@ -27,6 +27,7 @@ The app serves a phone-like UI on port `3000`. The browser creates an `RTCPeerCo
 - Cold-load splash screen with a localized hook line, the `You talkin' to me?` title, skip support, and a handoff into the launch showcase.
 - Rolling retained context in `localStorage` so reconnects can continue with prior user requests and tool results during the current page lifetime.
 - Connection monitoring and reconnect handling for dropped WebRTC sessions.
+- Idle pause: a voice session without an exchange for three minutes is closed, so that an open page does not go on being billed; one click resumes it.
 - Disconnect watchdog with self-heal check that avoids tearing down sessions that recover on their own.
 - Multi-attempt reconnect (up to 5) that resumes from retained context.
 - New conversation button that clears the screen and retained context, and stops any current spoken or text answer.

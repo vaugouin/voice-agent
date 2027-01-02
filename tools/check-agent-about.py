@@ -180,6 +180,8 @@ function updateSessionButtons(){}
 function syncQuestionInputUi(){}
 function considerPersonaOffer(){}
 function noteTipQuestion(){}
+function hearLanguage(){}
+function noteExchange(){}
 function detectUiLanguageFromText(){return "en";}
 function addRetainedContext(value){retained.push(value);}
 function setStatus(){}

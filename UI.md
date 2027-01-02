@@ -1280,6 +1280,17 @@ After an answer, about five seconds after the voice has stopped, one thing the a
 - Two "No thanks" in a row switch the tips off; Settings, *Tips*, switches them on again. Closing by itself is not a refusal.
 - `localStorage`: `voiceAgent.tips`, `voiceAgent.tipsLearned`, `voiceAgent.tipRefusals`, and `voiceAgent.appMessagesSeen` for the tips already shown. Log: `app_message_*` with the tip's id, `tips_setting`.
 
+### Idle pause
+
+OpenAI bills an open Live session by the second, silence and closed microphone included. After three minutes without an exchange (`IDLE_PAUSE_MS`), `pauseIfIdle()` closes the session like **End session** does, and a `notice` (`idle-pause`) says so: "Conversation paused, so that nothing is billed" / "Conversation mise en pause pour ne rien facturer".
+
+- An exchange: words heard from the user or the agent, a typed question, typing in the question box, a search or an answer under way. Scrolling and clicking on results are not. A trailer does not hold the session open either; the message then appears when it is closed.
+- Button: **Resume** reopens the session with the microphone when it was open. With the microphone closed, **Type a question** puts the cursor in the box: the next question opens the session. The retained context is carried over.
+- The message stays until it is closed or a session starts, and can come back at each pause. It appears once the session is closed.
+- A connection that drops after three idle minutes (phone asleep) is paused, not reconnected.
+- The microphone hears the room: a television or people talking nearby count as an exchange, so the session stays open.
+- Log: `idle_pause` (`idle_ms`, `microphone`).
+
 ### Microphone refused
 
 When the browser refuses the microphone, or finds none, the home screen comes back and a `notice` offers to type instead ("Écrire une question" / "Type a question").

@@ -62,7 +62,7 @@ const document = { querySelector: () => null };
 const BYOK_REQUIRED = false, WELCOME_SPOKEN_QUESTION_USD = 0.09, T2S_GRID_REPRESENTATIONS = ["card-grid", "value-cards"];
 let spokenQuestionUsd = null, activeUiLanguage = "en", textChatInFlight = false, userMicrophoneOpen = false;
 let backendBusy = false, liveInputTranscript = "", t2sView = null, asked = [], currentSearchState = null;
-const resultsPanel = { hidden: false }, questionInput = { value: "" };
+const resultsPanel = { hidden: false }, questionInput = { value: "", focus: () => asked.push("focus") };
 const liveBackendBusy = () => backendBusy, liveAgentSpeaking = () => false, realtimeUnavailableReason = () => "";
 const text2SqlChipOptions = (upstream) => upstream.chips || [], text2SqlRepresentationLabel = (rep) => rep;
 const detailRequestFromRecord = (record) => record?.ID_MOVIE ? { id: record.ID_MOVIE } : null;
@@ -93,13 +93,23 @@ const tips = { turn, learnTip, setTipsEnabled, tipsEnabled, asked: () => asked, 
   load: loadExampleQuestions, setFetch: (value) => { fetch = value; },
   newConversation: () => { resetAppMessages(); resetTips(); t2sView = null; },
   fresh: () => { reset(); tipsLearned.clear(); resetTips(); t2sView = null; asked = []; userMicrophoneOpen = false; activeUiLanguage = "en"; } };
+// The idle pause, with a session whose closing is confirmed by closed().
+let manuallyStopped = false, lookCaptureHoldActive = false, stops = 0;
+const stop = () => { manuallyStopped = true; stops += 1; };
+${region("const IDLE_PAUSE_MS", "// End of the idle pause.")}
+const idle = { exchange: noteExchange, pause: pauseIfIdle, stops: () => stops, asked: () => asked,
+  open: ({ microphone = true } = {}) => { sessionRunning = true; manuallyStopped = false; userMicrophoneOpen = microphone; stops = 0; asked = []; noteExchange(); },
+  closed: () => { sessionRunning = false; announceIdlePause(); },
+  set: (values) => { if ("busy" in values) backendBusy = values.busy; if ("hold" in values) lookCaptureHoldActive = values.hold;
+    if ("running" in values) sessionRunning = values.running; if ("microphone" in values) userMicrophoneOpen = values.microphone; },
+  microphone: () => userMicrophoneOpen };
 const shown = () => drawn?.id ?? null;
 const reset = () => { resetAppMessages(); busy = false; stored = {}; realtimeSessionSoul = "default"; };
 const startSoul = (language, { chosen = null, search = "", allowed = true } = {}) => {
   browser = language; stored = chosen ? { [PERSONA_STORAGE_KEY]: chosen } : {}; window.location.search = search; languageDefaultSoulAllowed = allowed;
   return soulPreference();
 };
-globalThis.api = { tips, startSoul, utteranceLanguage, enqueueAppMessage, withdrawAppMessage, closeAppMessage, resetAppMessages, considerPersonaOffer,
+globalThis.api = { tips, idle, startSoul, utteranceLanguage, enqueueAppMessage, withdrawAppMessage, closeAppMessage, resetAppMessages, considerPersonaOffer,
   personasToOffer, advance, shown, reset, drawn: () => drawn, logs, stored: () => stored,
   setBusy: (value) => { busy = value; }, setSoul: (slug) => { realtimeSessionSoul = slug; }, P: APP_MESSAGE_PRIORITY };`;
 const sandbox = { console, URLSearchParams };
@@ -284,6 +294,48 @@ check("French browser, nothing chosen: the French companion", api.startSoul("fr"
 check("a choice wins", api.startSoul("fr", { chosen: "scholar" }), "scholar");
 check("so does the URL", api.startSoul("fr", { search: "?soul=default" }), "default");
 check("and a deployment with its own persona", api.startSoul("fr", { allowed: false }), null);
+
+const { idle } = api;
+api.reset();
+idle.open();
+api.advance(179000);
+check("idle: not before three minutes", [idle.pause(), idle.stops()], [false, 0]);
+idle.exchange();
+api.advance(179000);
+check("idle: an exchange starts the clock again", idle.pause(), false);
+api.advance(1000);
+check("idle: closed after three minutes", [idle.pause(), idle.stops(), idle.pause()], [true, 1, false]);
+check("idle: no message before the session is closed", api.shown(), null);
+idle.closed();
+check("idle: then it says why", [api.shown(), api.drawn()?.actions[0].id], ["idle-pause", "resume"]);
+api.advance(3600000);
+check("idle: still there an hour later", api.shown(), "idle-pause");
+idle.set({ microphone: false });
+click();
+check("idle: resume opens the microphone", [idle.microphone(), api.shown()], [true, null]);
+idle.open({ microphone: false });
+api.advance(200000);
+api.setBusy(true);
+idle.pause(); idle.closed();
+api.advance(600000);
+check("idle: a video on screen, the message waits", api.shown(), null);
+api.setBusy(false);
+api.advance(2000);
+check("idle: second pause, typed conversation", [api.shown(), api.drawn()?.actions[0].id], ["idle-pause", "type"]);
+click();
+check("idle: the cursor goes to the question box", idle.asked(), ["focus"]);
+idle.open();
+api.advance(200000);
+idle.set({ busy: true });
+check("idle: not during a search", idle.pause(), false);
+idle.set({ busy: false });
+check("idle: and the answer gets its full three minutes", idle.pause(), false);
+api.advance(200000);
+idle.set({ hold: true });
+check("idle: not while the camera is open", idle.pause(), false);
+idle.set({ hold: false });
+idle.closed();
+check("idle: a session closed by the user says nothing", api.shown(), null);
 
 console.log(`${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);
