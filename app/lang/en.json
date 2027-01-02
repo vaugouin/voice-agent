@@ -130,7 +130,7 @@
     "unavailable": " are unavailable right now.",
     "unknown_model": "unknown model",
     "voice": "Voice",
-    "voice_price": ", {model}: {active} per minute of conversation, {standby} per minute on standby. A spoken question and its answer take about a minute.",
+    "voice_price": ", {model}: {active} per minute while the conversation is open, silence included. A spoken question and its answer take about a minute.",
     "no_price": ", {model}: no price known.",
     "agent": "The agent behind the voice",
     "agent_price": ", {model}: about {typical} per question, usually {low} to {high}.",

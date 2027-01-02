@@ -130,7 +130,7 @@
     "unavailable": " ne sont pas disponibles pour le moment.",
     "unknown_model": "modèle inconnu",
     "voice": "La voix",
-    "voice_price": ", {model} : {active} par minute de conversation, {standby} par minute en veille. Une question parlée et sa réponse prennent environ une minute.",
+    "voice_price": ", {model} : {active} par minute tant que la conversation est ouverte, silence compris. Une question parlée et sa réponse prennent environ une minute.",
     "no_price": ", {model} : prix inconnu.",
     "agent": "L'agent derrière la voix",
     "agent_price": ", {model} : environ {typical} par question, le plus souvent de {low} à {high}.",

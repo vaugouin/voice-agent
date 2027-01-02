@@ -216,11 +216,12 @@ _MODEL_PROVIDER_PREFIXES = (
 _MODEL_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 MODEL_CATALOGUE_TTL_SECONDS = 300
 # What the two models outside the API catalogue cost, for "What a question costs" in Settings.
-# Voice: OpenAI's price per minute (read 2026-12-23), active then standby. Agent: median and
+# Voice: OpenAI's price per minute (read 2026-12-23), silence included; its lower standby rate
+# needs a session configured for it, which this app's are not. Agent: median and
 # 10th to 90th percentile of the delegated Responses usage of 83 questions logged on 2026-12-23
 # with card pointing off, at gpt-6-sol's list price. A model absent from these tables is shown
 # without a figure: a guessed price would look like a measured one.
-VOICE_USD_PER_MINUTE = {"gpt-live-1.2": {"active": 0.05, "standby": 0.02}}
+VOICE_USD_PER_MINUTE = {"gpt-live-1.2": {"active": 0.05}}
 AGENT_USD_PER_QUESTION = {"gpt-6-sol": {"typical": 0.023, "low": 0.008, "high": 0.035}}
 # An unreachable API is asked again sooner than a 404, which only a redeploy changes.
 MODEL_CATALOGUE_ERROR_TTL_SECONDS = 60

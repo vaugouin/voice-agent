@@ -896,7 +896,7 @@ function renderCostSetting(catalogue) {
   const agent = catalogue.agent?.usd_per_question;
   const unknownModel = pageText("costs.unknown_model");
   addLine(list, pageText("costs.voice"), voice
-    ? pageText("costs.voice_price", { model: catalogue.voice.model, active: formatUsd(voice.active), standby: formatUsd(voice.standby) })
+    ? pageText("costs.voice_price", { model: catalogue.voice.model, active: formatUsd(voice.active) })
     : pageText("costs.no_price", { model: catalogue.voice?.model || unknownModel }));
   addLine(list, pageText("costs.agent"), agent
     ? pageText("costs.agent_price", { model: catalogue.agent.model, typical: formatUsd(agent.typical), low: formatUsd(agent.low), high: formatUsd(agent.high) })
